@@ -67,11 +67,11 @@ export interface Config {
   plugins?: Plugin[]
   /**
    * The url of the directory a build writes the preview kit in, a path from `/` to `/`:
-   * `/preview/`. The kit is what an editor needs to render a document of the site as the
-   * build would, without Node (D49): the core, the engine that drives it in a browser, and
-   * everything the site compiles and loads — its templates, its data files and every
-   * document, whole — so a site whose sources are not public names none. No kit is written
-   * when omitted.
+   * `/lemmon/`. Its manifest is at `/.well-known/net.limulus.lemmon.json` on every site.
+   * The kit is what an editor needs to render a document of the site as the build would,
+   * without Node (D49): the core, the engine that drives it in a browser, and everything
+   * the site compiles and loads — its templates, its data files and every document, whole
+   * — so a site whose sources are not public names none. No kit is written when omitted.
    */
   preview?: string
   /** How the dev server serves the output. */
@@ -363,7 +363,7 @@ function preview(file: string, config: Record<string, unknown>): { preview?: str
   ) {
     throw refused(
       '`preview` must be the url of a directory to write the preview kit in, a path from ' +
-        '`/` to `/`, as `/preview/`'
+        '`/` to `/`, as `/lemmon/`'
     )
   }
   try {

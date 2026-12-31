@@ -107,7 +107,7 @@ export const SITE: Readonly<Record<string, string>> = {
 export default {
   input: 'www',
   output: 'out',
-  preview: '/preview/',
+  preview: '/lemmon/',
   plugins: [highlighter()],
 }
 `,

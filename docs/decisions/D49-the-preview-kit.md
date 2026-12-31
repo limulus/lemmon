@@ -22,11 +22,20 @@ handlers over them.
 
 **A build publishes what a preview needs, where the config's `preview` names a
 directory.** The kit is four files: the core's `.wasm`; an engine, one ES module holding
-the glue and the shell's own code; the site, as JSON; and `kit.json`, which names the other
+the glue and the shell's own code; the site, as JSON; and a manifest, which names the other
 three. Each of the three is named by a hash of its content, in the eight-character form
 D45's bundles have, so a CDN caches them forever and an app downloads only what changed.
 `build.time` is not in the kit, and the shell's `ambient.lem` goes in it under a fixed
 path, so one site makes one kit wherever and whenever it is built.
+
+**The manifest is at `/.well-known/net.limulus.lemmon.json` on every site**, so that an
+editor told only a site's address finds the kit. The three files it names go where the site
+says, since nothing has to guess them and `/.well-known/` is for finding things, not for
+holding megabytes. The name is under a domain Lemmon's author holds, reversed, so that it
+cannot be another tool's (Eric, 2026-12-31). It is not in IANA's registry, which RFC 8615
+asks for; register it if sites other than limulus.net come to publish one. It describes what
+Lemmon publishes of a site, not previews alone: an editor that checks types is to use the
+same core and site.
 
 **The engine is the shell's code, not a second shell.** The front-matter reader, the
 document transforms, the typing of a page by its glob and the resolving of marks each moved
@@ -70,6 +79,8 @@ What stands at the top of the window is held where it is.
   depend on the text being typed.
 - **Running a site's own plugins as they are.** Rejected: a module that builds an asset
   imports Node, and a bundler cannot leave out half of it.
+- **The manifest beside the other three, as `/preview/kit.json`.** Rejected: an editor would
+  need each site's directory as well as its address.
 - **Reloading the page on each edit.** Rejected: the scroll position moves, and videos,
   maps and demos start again.
 - **morphdom, as Eleventy's dev server updates a page.** Rejected: it compares the next
@@ -78,7 +89,7 @@ What stands at the top of the window is held where it is.
 
 ## Consequences
 
-- `preview: '/preview/'` costs limulus.net about 0.3 s a build, `lem dev`'s and
+- `preview: '/lemmon/'` costs limulus.net about 0.3 s a build, `lem dev`'s and
   `lem check`'s among them, for the bundle, and about 1.3 MB gzipped on its host: 748 KB of
   core, 360 KB of engine and 163 KB of site.
 - In headless Chromium the site opens in about 95 ms and a document renders in 14 to 20 ms.
@@ -88,5 +99,7 @@ What stands at the top of the window is held where it is.
   documents. Links are not checked.
 - A page template (`.lem`) is not previewed: it can define what a layout reads, so an edit
   reaches other files.
-- `kit.json` carries a `format` number, the contract with what opens the kit: a change to
+- A deploy step that leaves out dot-directories leaves out the manifest, and the site says
+  nothing of it. GitHub's `actions/upload-artifact` is one, by default.
+- The manifest carries a `format` number, the contract with what opens the kit: a change to
   its fields or to the engine's exports that an older app cannot read takes the next one.

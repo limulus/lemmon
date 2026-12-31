@@ -12,6 +12,7 @@ import { tempDir } from '../../mocks/temp-dir.ts'
 import { check } from '../build.ts'
 import { FILE_START } from '../diagnostics.ts'
 import type { Plugin } from '../plugins.ts'
+import { MANIFEST_URL } from './kit.ts'
 
 /** `signer()` with `preview` as its preview half. */
 const halved = (preview: Plugin['preview']): Plugin => ({ ...signer(), preview })
@@ -38,9 +39,12 @@ describe('the preview kit', () => {
       site: expect.stringMatching(/^\/preview\/site\.[A-Z2-7]{8}\.json$/) as string,
     })
     expect(result.preview).toEqual(
-      [manifest.engine, manifest.core, manifest.site, '/preview/kit.json'].map((url) =>
-        url.slice(1)
-      )
+      [
+        manifest.engine,
+        manifest.core,
+        manifest.site,
+        '/.well-known/net.limulus.lemmon.json',
+      ].map((url) => url.slice(1))
     )
     expect(site.inputDir).toBe('www')
     expect(site.plugins).toEqual([
@@ -55,7 +59,7 @@ describe('the preview kit', () => {
 
     expect(first.dir).not.toBe(second.dir)
     expect(first.result.preview).toEqual(second.result.preview)
-    expect(first.read('preview/kit.json')).toBe(second.read('preview/kit.json'))
+    expect(first.read(MANIFEST_URL)).toBe(second.read(MANIFEST_URL))
   })
 
   it('should render through the engine it ships', async () => {
@@ -94,7 +98,7 @@ describe('the preview kit', () => {
     const result = await check(config, { now: NOW, env: {} })
 
     expect(result.preview).toHaveLength(4)
-    expect(tree(dir)).not.toHaveProperty('dist/preview/kit.json')
+    expect(Object.keys(tree(dir))).not.toContain('dist/.well-known/net.limulus.lemmon.json')
   })
 
   it('should refuse a site that loads an environment variable, at the binding', async () => {
@@ -147,23 +151,25 @@ describe('the preview kit', () => {
   })
 
   it('should refuse a file that stands in its way, at the config', async () => {
-    const page = '---\ntype: Memo\nurl: /preview/kit.json\n---\nMine.\n'
+    const page = '---\ntype: Memo\nurl: /.well-known/net.limulus.lemmon.json\n---\nMine.\n'
     const [error, ...rest] = await refused([signer()], { 'mine.md': page })
 
     expect(rest).toEqual([])
     expect(error.message).toBe(
-      'the preview kit has a file at `/preview/kit.json`, and `preview/kit.json` is ' +
-        'written by `mine.md` already'
+      'the preview kit has a file at `/.well-known/net.limulus.lemmon.json`, and ' +
+        '`.well-known/net.limulus.lemmon.json` is written by `mine.md` already'
     )
     expect(error.labels.map(({ path }) => path)).toEqual(['mine.md'])
   })
 
   it('should be among the files a link is checked against', async () => {
-    const text = '---\ntype: Memo\n---\n[x](/preview/Kit.json)\n'
+    const text = '---\ntype: Memo\n---\n[x](/.well-known/net.limulus.Lemmon.json)\n'
     const [error, ...rest] = await refused([signer()], { 'mine.md': text })
 
     expect(rest).toEqual([])
-    expect(error.message).toContain('the build writes `preview/kit.json`')
+    expect(error.message).toContain(
+      'the build writes `.well-known/net.limulus.lemmon.json`'
+    )
     expect(error.labels.map(({ path }) => path)).toEqual([
       expect.stringMatching(/lemmon\.config\.ts$/),
     ])

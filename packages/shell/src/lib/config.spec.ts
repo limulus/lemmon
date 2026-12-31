@@ -231,7 +231,7 @@ describe('loadConfig()', () => {
         const error = await refusal(naming(preview))
         expect(error.field).toBe('preview')
         expect(error.message).toMatch(
-          /: `preview` must be the url of a directory to write the preview kit in, a path from `\/` to `\/`, as `\/preview\/`$/
+          /: `preview` must be the url of a directory to write the preview kit in, a path from `\/` to `\/`, as `\/lemmon\/`$/
         )
       }
     })

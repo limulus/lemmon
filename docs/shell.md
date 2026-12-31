@@ -61,8 +61,8 @@ omitted. One that names a file the build writes is a warning at the config's sta
 a link there, a fragment into it among them, then goes unchecked.
 
 `preview` is the url of the directory the build writes the preview kit in, a path from `/`
-to `/`, as `/preview/`: see [The preview kit](#the-preview-kit). None is written when
-omitted.
+to `/`, as `/lemmon/`; its manifest is at `/.well-known/net.limulus.lemmon.json` whatever
+this says. See [The preview kit](#the-preview-kit). None is written when omitted.
 
 ## The shell's plugins
 
@@ -545,8 +545,8 @@ promise, and a function where a plugin belongs, a plugin factory not called.
    writes nothing while a page links to a page the site does not have, until it does.
 8. **Write.** A url ending in `/` is written as `<output>/<url>/index.html`, any other as
    the file it names; then each file an asset hook built; then each file a producer
-   wrote, the bundler's stylesheets among them; then the preview kit's, `kit.json` last; and each passthrough file is copied to
-   its own path. Nothing in the output is removed. Before the first file is written,
+   wrote, the bundler's stylesheets among them; then the preview kit's, its manifest
+   last; and each passthrough file is copied to its own path. Nothing in the output is removed. Before the first file is written,
    every page has been rendered, every link checked (step 7), and every file checked
    against every other — page, asset, produced, and passthrough: the same file, the same
    but for case or Unicode form (APFS holds those as one), and a file where another needs
@@ -592,12 +592,18 @@ page that names no `type:` of its own: without it no glob matches anything.
 ## The preview kit
 
 What an editor needs to show a document of the site as `lem build` would publish it, while
-it is being written and with no Node (D49). A build writes it in the directory the config's
-`preview` names, `/preview/` here:
+it is being written and with no Node (D49). A build that the config's `preview` asks for
+one writes a manifest where every site has it, and the files it names in the directory
+`preview` gives, `/lemmon/` here:
 
-- `kit.json`: `{format, generator, engine, core, site}`. `format` is 1, and changes only
-  where something that opens the kit would have to; the last three are the urls of the
-  other files, paths from `/`. Its name never changes, so a host serves it uncached.
+- `/.well-known/net.limulus.lemmon.json`, the manifest: `{format, generator, engine, core,
+  site}`. `format` is 1, and changes only where something that opens the kit would have to,
+  so a reader ignores a field it does not know; the last three are the urls of the other
+  files, paths from `/`. It says what Lemmon publishes of the site, for a preview or for
+  another tool that wants the core and the site's templates. It is found from the site's
+  address alone, and its name never changes, so a host serves it uncached or for a short
+  while. Check that a deploy uploads a directory whose name starts with a dot: GitHub's
+  `actions/upload-artifact` leaves one out unless `include-hidden-files` is set.
 - `engine.<hash>.js`: one ES module, which exports `open` and `LivePage`, below.
 - `core.<hash>.wasm`: the core that built the site.
 - `site.<hash>.json`: every template, every document, every data file a binding loads and
@@ -610,7 +616,7 @@ Each hash is of the file's content, eight base32 characters as `esbuild()` names
 and the same site makes the same kit wherever it is built.
 
 ```js
-const kit = await (await fetch('/preview/kit.json')).json()
+const kit = await (await fetch('/.well-known/net.limulus.lemmon.json')).json()
 const { open } = await import(kit.engine)
 const core = await (await fetch(kit.core)).arrayBuffer()
 const site = await (await fetch(kit.site)).json()

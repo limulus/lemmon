@@ -7,7 +7,7 @@ import { bundler } from '../lib/bundler.ts'
 import { highlighter } from '../lib/highlighter.ts'
 import type { Plugin } from '../lib/plugins.ts'
 import type { PreviewSite } from '../lib/preview/engine.ts'
-import type { Manifest } from '../lib/preview/kit.ts'
+import { MANIFEST_URL, type Manifest } from '../lib/preview/kit.ts'
 
 /** The module {@link signer}'s preview half is: this directory's `signature.ts`. */
 const SIGNATURE = new URL('signature.ts', import.meta.url)
@@ -75,6 +75,6 @@ export function kitOf(read: (url: string) => string): {
   manifest: Manifest
   site: PreviewSite
 } {
-  const manifest = JSON.parse(read('/preview/kit.json')) as Manifest
+  const manifest = JSON.parse(read(MANIFEST_URL)) as Manifest
   return { manifest, site: JSON.parse(read(manifest.site)) as PreviewSite }
 }

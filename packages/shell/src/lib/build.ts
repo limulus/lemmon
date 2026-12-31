@@ -68,8 +68,8 @@ export interface CheckResult {
    */
   produced: string[]
   /**
-   * Each file of the preview kit (D49), relative to the output directory, `kit.json` last:
-   * none where the config names no `preview`. Empty when the build stopped.
+   * Each file of the preview kit (D49), relative to the output directory, its manifest
+   * last: none where the config names no `preview`. Empty when the build stopped.
    */
   preview: string[]
   /**

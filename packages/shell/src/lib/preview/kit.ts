@@ -1,6 +1,7 @@
 /**
  * The preview kit (D49): what a build publishes for an editor to render the site's
- * documents without Node, written in the directory the config's `preview` names.
+ * documents without Node, in the directory the config's `preview` names, and the manifest
+ * that says where it is.
  */
 
 import { stagingDirectory, type DataInput, type Diagnostic } from '@limulus/lemmon-core'
@@ -24,7 +25,13 @@ import { HOST, type Program } from '../program.ts'
 export const FORMAT = 1
 
 /**
- * `kit.json`, the one file of the kit whose name does not change with its content. Each
+ * Where the kit's manifest is on every site, whatever directory holds the rest, so that an
+ * editor given a site's address alone finds it (RFC 8615), under a name no other tool has.
+ */
+export const MANIFEST_URL = '/.well-known/net.limulus.lemmon.json'
+
+/**
+ * The manifest, the one file of the kit whose name does not change with its content. Each
  * other is named by url, a path from `/`, with a hash of what it holds.
  */
 export interface Manifest {
@@ -41,7 +48,7 @@ export interface Manifest {
 
 /** What a build hands {@link previewKit}. */
 export interface KitInput {
-  /** The directory the kit is written in: the config's `preview`. */
+  /** Where the manifest's three files are written: the config's `preview`. */
   directory: string
   config: LoadedConfig
   program: Program
@@ -141,7 +148,7 @@ export async function previewKit(input: KitInput): Promise<Kit> {
   }
   // Last, so that a write that stops part way leaves no manifest naming a file not there.
   const bytes = Buffer.from(`${JSON.stringify(manifest, undefined, 2)}\n`)
-  files.push({ url: `${directory}kit.json`, bytes })
+  files.push({ url: MANIFEST_URL, bytes })
   return { files, diagnostics }
 }
 
