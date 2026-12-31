@@ -1,6 +1,2 @@
-export * from './lib/boundary.ts'
-export * from './lib/core.ts'
-export * from './lib/instantiate.ts'
+export * from './browser.ts'
 export * from './lib/load.ts'
-export * from './lib/marks.ts'
-export * from './lib/types.ts'

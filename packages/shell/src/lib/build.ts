@@ -15,23 +15,22 @@ import { FILE_START, hasError, pageSpan } from './diagnostics.ts'
 import { forEntry } from './front-matter.ts'
 import { checkLinks } from './link-check.ts'
 import { envelope, withBodies, type Environment } from './load.ts'
+import { outputFile, unwritable, URL_RULE } from './output-file.ts'
 import {
   pageName,
   resolvePage,
   validatePlugins,
-  validatePreviews,
   type Generated,
   type Plugin,
   type ProducedFile,
 } from './plugins.ts'
-import { previewKit, type KitFile } from './preview/kit.ts'
+import { previewKit } from './preview/kit.ts'
 import { compileSite, type Program } from './program.ts'
 import { provided, type AssetFile } from './providers.ts'
 import { rebaseLinks } from './rebase.ts'
 import { discover } from './site.ts'
 import {
   OutputFiles,
-  outputFile,
   write,
   WriteError,
   type Collision,
@@ -59,7 +58,8 @@ export interface CheckResult {
   pages: string[]
   /**
    * Each file a plugin's asset hook built, relative to the output directory, in the
-   * order the plugins and their files are listed. Empty when the build stopped.
+   * order the plugins and their files are listed, and then the preview kit's (D49), its
+   * manifest last, where the config names a `preview`. Empty when the build stopped.
    */
   assets: string[]
   /**
@@ -67,11 +67,6 @@ export interface CheckResult {
    * first written — once, however many pages wrote it. Empty when the build stopped.
    */
   produced: string[]
-  /**
-   * Each file of the preview kit (D49), relative to the output directory, its manifest
-   * last: none where the config names no `preview`. Empty when the build stopped.
-   */
-  preview: string[]
   /**
    * Each passthrough file copied, or that a build would copy, by its path under the
    * input and the output both.
@@ -153,11 +148,11 @@ export async function build(
   const { result, rendered } = await renderSite(config, options, true)
   if (rendered === undefined) return result
   try {
-    const { outputs, assets, produced, preview } = rendered
-    const built = [...assets, ...produced, ...preview]
+    const { outputs, assets, produced } = rendered
+    const built = [...assets, ...produced]
     await write(config.input, config.output, outputs, built, result.copied)
   } catch (error) {
-    const stopped = { pages: [], assets: [], produced: [], preview: [], copied: [] }
+    const stopped = { pages: [], assets: [], produced: [], copied: [] }
     return { ...result, ...stopped, failure: error as WriteError }
   }
   return result
@@ -188,7 +183,6 @@ interface Rendered {
   outputs: Output[]
   assets: Output[]
   produced: Output[]
-  preview: Output[]
 }
 
 /**
@@ -203,7 +197,6 @@ async function renderSite(
 ): Promise<{ result: CheckResult; rendered?: Rendered }> {
   // A config may be written in code rather than loaded, so its plugins are checked here.
   validatePlugins(config.plugins)
-  if (config.preview !== undefined) validatePreviews(config.plugins)
   const site = await discover(config)
   const diagnostics = [...site.diagnostics]
   const texts = new Map<string, string>()
@@ -221,7 +214,6 @@ async function renderSite(
       pages: [],
       assets: [],
       produced: [],
-      preview: [],
       copied: [],
       diagnostics,
       texts,
@@ -274,7 +266,6 @@ async function renderSite(
     for (const page of planned(core)) renderer.render(page)
     if (hasError(diagnostics)) return failed
     const { outputs, produced } = renderer
-    const preview: Output[] = []
     if (config.preview !== undefined) {
       const kit = await previewKit({
         directory: config.preview,
@@ -286,7 +277,7 @@ async function renderSite(
         assets: built.manifest,
       })
       diagnostics.push(...kit.diagnostics)
-      preview.push(...claimedKit(files, kit.files, config.file, diagnostics))
+      assets.push(...claimed(files, kit.files, config.file, diagnostics))
       if (hasError(diagnostics)) return failed
     }
     // Last, over every byte the build would write: the links in it (D47).
@@ -306,12 +297,11 @@ async function renderSite(
       pages: renderer.outputs.map((output) => output.file),
       assets: assets.map((output) => output.file),
       produced: renderer.produced.map((output) => output.file),
-      preview: preview.map((output) => output.file),
       copied: passthrough,
       diagnostics,
       texts,
     }
-    return { result, rendered: { outputs, assets, produced, preview } }
+    return { result, rendered: { outputs, assets, produced } }
   } catch (error) {
     threw = true
     throw released(core, error)
@@ -346,8 +336,8 @@ function released(core: Core, error: unknown): unknown {
 }
 
 /**
- * The files the plugins' asset hooks built, each claimed in `files` for the file its url
- * names, or reported in `diagnostics` at the start of `config`, the config file: a url
+ * The files the plugins' asset hooks built, or the preview kit's, each claimed in `files`
+ * for the file its url names, or reported in `diagnostics` at the start of `config`, the config file: a url
  * that names no file, or a file a passthrough file or another asset file writes, or one
  * that cannot stand beside it on disk.
  */
@@ -359,7 +349,10 @@ function claimed(
 ): Output[] {
   const outputs: Output[] = []
   for (const { url, bytes, plugin } of assets) {
-    const lead = `the \`${plugin}\` plugin's \`assets\` hook returns a file`
+    const lead =
+      plugin === undefined
+        ? 'the preview kit has a file'
+        : `the \`${plugin}\` plugin's \`assets\` hook returns a file`
     const file = outputFile(url)
     if (file === undefined) {
       diagnostics.push({
@@ -373,7 +366,10 @@ function claimed(
       })
       continue
     }
-    const collision = files.claim(file, { path: config, assets: { plugin } })
+    const collision = files.claim(file, {
+      path: config,
+      assets: plugin === undefined ? undefined : { plugin },
+    })
     if (collision !== undefined) {
       diagnostics.push(
         collided(config, FILE_START, file, collision, `${lead} at \`${url}\``)
@@ -381,30 +377,6 @@ function claimed(
       continue
     }
     outputs.push({ file, url, bytes })
-  }
-  return outputs
-}
-
-/**
- * The preview kit's files, each claimed in `files`, or reported in `diagnostics` at the
- * start of `config`, the config file, where another file stands in its way.
- */
-function claimedKit(
-  files: OutputFiles,
-  kit: KitFile[],
-  config: string,
-  diagnostics: Diagnostic[]
-): Output[] {
-  const outputs: Output[] = []
-  for (const { url, bytes } of kit) {
-    const file = outputFile(url)
-    assert(file !== undefined, 'the config names a directory the output can hold')
-    const collision = files.claim(file, { path: config })
-    if (collision === undefined) outputs.push({ file, url, bytes })
-    else {
-      const lead = `the preview kit has a file at \`${url}\``
-      diagnostics.push(collided(config, FILE_START, file, collision, lead))
-    }
   }
   return outputs
 }
@@ -471,15 +443,7 @@ class Renderer {
     const file = outputFile(url)
     if (file === undefined) {
       const of = generated === undefined ? '' : ` of ${pageName(path, generated)}`
-      this.#diagnostics.push({
-        path,
-        span: at,
-        severity: 'error',
-        message:
-          `the url ${JSON.stringify(url)}${of} names no file in the output directory: ` +
-          `a page's url ${URL_RULE}`,
-        labels: [],
-      })
+      this.#diagnostics.push(unwritable(path, at, url, of))
       return
     }
     const collision = this.#files.claim(file, { path, span: at, generated })
@@ -617,11 +581,6 @@ class Renderer {
  * not are refused, so a stray byte is a bug; a leading U+FEFF is the body's own.
  */
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-
-/** What a url must be to name a file in the output directory. */
-const URL_RULE =
-  'is a path from `/`, without an empty, `.` or `..` segment, a percent-encoded `/` or ' +
-  '`\\`, a query, or a fragment'
 
 /**
  * How a message names `writer`: a page by its path — a generated one by its item too —

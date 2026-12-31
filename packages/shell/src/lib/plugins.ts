@@ -74,11 +74,12 @@ export interface Plugin {
 /** The half of a plugin the preview engine runs in a browser (D49). */
 export interface PreviewHalf {
   /**
-   * The module, as an absolute path or a `file:` URL, whose default export is a
-   * {@link PreviewFactory}. It is bundled for a browser, so neither it nor what it
-   * imports may use a Node API; it imports this package for types alone.
+   * The module, by its `file:` URL, whose default export is a {@link PreviewFactory}. It
+   * is bundled for a browser, so neither it nor what it imports may use a Node API; it
+   * imports this package for types alone. The build loads it too, to check that it stands
+   * for every hook its plugin has.
    */
-  module: string | URL
+  module: URL
   /**
    * What the module's factory is given, called once per build, after every asset hook has
    * run, so that it can hand over what one built: JSON, published as it is. `null` where
@@ -379,30 +380,12 @@ function previewOf(half: unknown, name: string): void {
     }
   }
   const { module, data } = half
-  if (!isName(module) && !(module instanceof URL)) {
-    throw new TypeError(`\`preview.module\` ${of} must be a path or a \`file:\` URL`)
+  if (!(module instanceof URL && module.protocol === 'file:')) {
+    throw new TypeError(`\`preview.module\` ${of} must be a \`file:\` URL`)
   }
   if (data !== undefined && (typeof data !== 'function' || isAsync(data))) {
     throw new TypeError(
       `\`preview.data\` ${of} must be a function that returns its data as it runs`
-    )
-  }
-}
-
-/**
- * Refuses, with a `TypeError`, the plugins of a site that publishes a preview kit unless
- * each one whose hooks a preview would have to run says what runs there (D49): left out,
- * a page would preview as the site never publishes it.
- */
-export function validatePreviews(plugins: readonly Plugin[]): void {
-  for (const { name, transformDocument, marks, preview } of plugins) {
-    if (preview !== undefined) continue
-    const hook = transformDocument === undefined ? marks && 'marks' : 'transformDocument'
-    if (hook === undefined) continue
-    throw new TypeError(
-      `the plugin \`${name}\` has \`${hook}\` and no \`preview\`, the half of it a ` +
-        'preview runs in a browser, so a page would preview without it: give it one, or ' +
-        "leave the config's `preview` out"
     )
   }
 }

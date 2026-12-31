@@ -4,19 +4,33 @@
  * that says where it is.
  */
 
-import { stagingDirectory, type DataInput, type Diagnostic } from '@limulus/lemmon-core'
+import {
+  stagingDirectory,
+  type DataInput,
+  type Diagnostic,
+  type JsonValue,
+} from '@limulus/lemmon-core'
 import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 import type { PreviewSite } from './engine.ts'
 import type { LoadedConfig } from '../config.ts'
 import { contentHash } from '../content-hash.ts'
 import { FILE_START, hasError } from '../diagnostics.ts'
 import { moduleUrl } from '../module-url.ts'
-import { encoder, threw, type PreviewHalf } from '../plugins.ts'
+import {
+  encoder,
+  threw,
+  validatePlugins,
+  type Plugin,
+  type PreviewFactory,
+  type PreviewHalf,
+} from '../plugins.ts'
 import { HOST, type Program } from '../program.ts'
+import type { AssetFile } from '../providers.ts'
 
 /**
  * The kit's contract with what opens it: the fields of {@link Manifest} and of what the
@@ -60,15 +74,9 @@ export interface KitInput {
   assets: Record<string, string>
 }
 
-/** A file of the kit, by its url. */
-export interface KitFile {
-  url: string
-  bytes: Uint8Array
-}
-
 /** The kit's files, none where an error stopped it, and what went wrong. */
 export interface Kit {
-  files: KitFile[]
+  files: AssetFile[]
   diagnostics: Diagnostic[]
 }
 
@@ -81,8 +89,8 @@ const AMBIENT = '/@limulus/lemmon-shell/ambient.lem'
 /**
  * Makes the kit of a site that built without an error. A binding that loads an environment
  * variable is an error there, since the kit is public and a variable may be a secret; a
- * preview half whose data fails, or that cannot be bundled for a browser, is one at the
- * config's start.
+ * plugin with no preview half that stands for it, and a half that cannot be bundled for a
+ * browser, is one at the config's start.
  */
 export async function previewKit(input: KitInput): Promise<Kit> {
   const { config, program, data, directory } = input
@@ -105,13 +113,32 @@ export async function previewKit(input: KitInput): Promise<Kit> {
   }
   const halves: PreviewHalf[] = []
   const plugins: PreviewSite['plugins'] = []
-  for (const { name, preview } of config.plugins) {
-    if (preview === undefined) continue
-    halves.push(preview)
+  for (const plugin of config.plugins) {
+    const { name, preview } = plugin
+    const hooks = hooksOf(plugin)
+    if (preview === undefined) {
+      if (hooks.length === 0) continue
+      failed(
+        `the \`${name}\` plugin has ${hooks[0]} and no \`preview\`, the half of it a ` +
+          'preview runs in a browser, so a page would preview without it: give it one, or ' +
+          "leave the config's `preview` out"
+      )
+      continue
+    }
     try {
-      plugins.push({ name, data: preview.data?.() ?? null })
+      const data = published(preview.data?.() ?? null)
+      const half = await loaded(name, preview.module, data)
+      const missing = hooks.filter((hook) => !hooksOf(half).includes(hook))
+      if (missing.length > 0) {
+        failed(
+          `the \`${name}\` plugin has ${missing.join(' and ')}, which its \`preview\` ` +
+            'half does not, so a page would preview without it'
+        )
+      }
+      halves.push(preview)
+      plugins.push({ name, data })
     } catch (error) {
-      failed(`the \`${name}\` plugin's \`preview.data\` failed: ${threw(error)}`)
+      failed(`the \`${name}\` plugin's \`preview\` failed: ${threw(error)}`)
     }
   }
   if (hasError(diagnostics)) return { files: [], diagnostics }
@@ -130,10 +157,10 @@ export async function previewKit(input: KitInput): Promise<Kit> {
     host: { ...HOST, assets: input.assets },
     templates: [{ ...ambient, path: AMBIENT }, ...templates],
     pages: program.inputs.pages,
-    data: { sources: data.sources!, pages: data.pages! },
+    sources: data.sources!,
     plugins,
   }
-  const files: KitFile[] = []
+  const files: AssetFile[] = []
   const add = (stem: string, extension: string, bytes: Uint8Array): string => {
     const url = `${directory}${stem}.${contentHash(bytes)}.${extension}`
     files.push({ url, bytes })
@@ -152,6 +179,36 @@ export async function previewKit(input: KitInput): Promise<Kit> {
   return { files, diagnostics }
 }
 
+/** The hooks of `plugin` a preview runs, as a message names each. */
+function hooksOf({ transformDocument, marks = [] }: Plugin): string[] {
+  const names = new Set(marks.map(({ name }) => `a handler for \`${name}\` marks`))
+  return [...(transformDocument === undefined ? [] : ['a `transformDocument`']), ...names]
+}
+
+/** `data` as the site file's JSON gives it back, or a throw where that is not the same. */
+function published(data: JsonValue): JsonValue {
+  const back = JSON.parse(JSON.stringify(data) ?? 'null') as JsonValue
+  if (!isDeepStrictEqual(back, data)) {
+    throw new TypeError('its `data` returned what JSON does not hold')
+  }
+  return back
+}
+
+/**
+ * The half `module` makes of `data` for the plugin named `name`, checked as a plugin is.
+ * It is loaded here, though a browser is where it runs, so that what is wrong with it
+ * stops the build and not a preview.
+ */
+async function loaded(name: string, module: URL, data: JsonValue): Promise<Plugin> {
+  const { default: factory } = (await import(/* @vite-ignore */ module.href)) as {
+    default?: PreviewFactory
+  }
+  if (typeof factory !== 'function') {
+    throw new TypeError('its `module` has no function as its default export')
+  }
+  return validatePlugins([{ ...factory(data), name }])[0]
+}
+
 /**
  * The export conditions the engine is bundled under, by the extension this module runs
  * with: a checkout's own source, where that is what is running.
@@ -166,8 +223,7 @@ const artifact = (name: string): URL => new URL(name, stagingDirectory())
  */
 async function bundled(halves: readonly PreviewHalf[], root: string): Promise<Uint8Array> {
   const here = import.meta.url
-  const from = (module: string | URL) =>
-    `from ${JSON.stringify(module instanceof URL ? fileURLToPath(module) : module)}`
+  const from = (module: URL) => `from ${JSON.stringify(fileURLToPath(module))}`
   const contents = [
     `import { open as opened } ${from(moduleUrl('./engine', here))}`,
     `import * as glue ${from(artifact('lemmon-core.js'))}`,

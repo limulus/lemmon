@@ -5,38 +5,6 @@ import { dirname, join } from 'node:path'
 import type { Generated } from './plugins.ts'
 
 /**
- * The file a page at `url` is written to, relative to the output directory and with
- * `/` separators — a url ending in `/` is a directory, written as its `index.html`
- * (`/feed/the-rebound/` → `feed/the-rebound/index.html`, `/` → `index.html`), and any
- * other names its file (`/feed.xml` → `feed.xml`) — or `undefined` where the url names
- * no file inside the output: not a path from `/`, a query or a fragment, a `.` or `..`
- * or empty segment, or a segment whose percent-decoding holds a separator.
- *
- * Each segment is percent-decoded, since a `url` value is encoded — a space as `%20`,
- * non-ASCII as its UTF-8 bytes — and a file is named by what the encoding stands for,
- * as a server maps a request back to one.
- */
-export function outputFile(url: string): string | undefined {
-  if (!url.startsWith('/') || /[?#]/.test(url)) return undefined
-  const segments = url.slice(1).split('/')
-  if (url.endsWith('/')) segments[segments.length - 1] = 'index.html'
-  const decoded: string[] = []
-  for (const segment of segments) {
-    let name: string
-    try {
-      name = decodeURIComponent(segment)
-    } catch {
-      return undefined
-    }
-    if (name === '' || name === '.' || name === '..' || /[/\\]/.test(name)) {
-      return undefined
-    }
-    decoded.push(name)
-  }
-  return decoded.join('/')
-}
-
-/**
  * What writes an output file: a page, a passthrough file copied as it is, a plugin's
  * asset hook, a plugin's producer, for a page, or the preview kit.
  */

@@ -130,8 +130,11 @@ A mark no handler answers keeps the default content the core wrote, here
 
 ## In a browser
 
-A browser gets the package without `loadCore`, which reads the file system: hand
-`instantiate` the glue, the `.wasm` and the version they are.
+A bundler that resolves the `browser` condition gets the package without what reads the file
+system: `loadCore`, `createCore`, `stagingDirectory` and `packageVersion`. Call
+`instantiate(glue, wasm, version)` instead. The glue, `lemmon-core.js`, and the `.wasm`,
+`lemmon-core_bg.wasm`, are in the directory `stagingDirectory()` names in Node, for a page's
+build to bundle or copy.
 
 ## Documentation
 

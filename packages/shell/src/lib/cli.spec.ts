@@ -222,10 +222,10 @@ describe('run()', () => {
         )
       })
 
-      it('should count the files of the preview kit last', async () => {
+      it('should count the files of the preview kit among the plugins’', async () => {
         const kept = config(BUILDS).replace('plugins:', "preview: '/kit/', plugins:")
         expect((await lem(['check'], site(kept))).stdout).toBe(
-          'checked 1 page, 1 asset file and 4 preview files\n'
+          'checked 1 page and 5 asset files\n'
         )
       })
 

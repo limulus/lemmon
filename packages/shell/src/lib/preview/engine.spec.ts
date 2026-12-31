@@ -1,6 +1,6 @@
 import { stagingDirectory, type WasmBoundary } from '@limulus/lemmon-core'
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import bundlerPreview from './bundler.ts'
 import { open, type Preview, type PreviewSite } from './engine.ts'
@@ -39,12 +39,8 @@ async function published(files: Record<string, string>, url: string): Promise<st
 }
 
 describe('open()', () => {
-  it('should take a compiled module as it takes bytes, and the time now by default', async () => {
-    const module = await WebAssembly.compile(core)
-    const preview = await open(glue, FACTORIES, {
-      core: module,
-      site: await siteFile(),
-    })
+  it('should build at the time now by default', async () => {
+    const preview = await open(glue, FACTORIES, { core, site: await siteFile() })
     const text = '---\ntype: Memo\ntitle: T\n---\n<lem.build.time.year()>\n'
 
     expect(preview.render({ path: 'x.md', text }).html).toContain(
@@ -53,22 +49,18 @@ describe('open()', () => {
     preview.free()
   })
 
-  it('should reject a site that does not compile, naming why', async () => {
+  it('should reject a site that does not compile, naming why, and free its core', async () => {
     const site = await siteFile()
-    const templates = [...site.templates, { path: 'x.lem', text: '<lem.nope>' }]
-    const options = { core, site: { ...site, templates } }
+    const free = vi.spyOn(glue.Core.prototype, 'free')
+    const bad = { path: 'x.lem', text: '<lem.nope>' }
+    const why = /^the site does not compile: x\.lem: .*nope/
 
-    await expect(open(glue, FACTORIES, options)).rejects.toThrow(
-      /^the site does not compile: x\.lem: .*nope/
-    )
-  })
-
-  it('should reject a preview half that is no plugin', async () => {
-    const wrong = (() => ({ marks: 'none' })) as unknown as PreviewFactory
-
-    await expect(opened([bundlerPreview, highlighterPreview, wrong])).rejects.toThrow(
-      '`marks` of the plugin `signer` must be a list of handlers'
-    )
+    const templates = { ...site, templates: [...site.templates, bad] }
+    await expect(open(glue, FACTORIES, { core, site: templates })).rejects.toThrow(why)
+    const pages = { ...site, pages: [...site.pages, bad] }
+    await expect(open(glue, FACTORIES, { core, site: pages })).rejects.toThrow(why)
+    expect(free).toHaveBeenCalledTimes(2)
+    free.mockRestore()
   })
 })
 
@@ -124,6 +116,79 @@ describe('Preview', () => {
       preview.free()
     })
 
+    it('should keep nothing of a document another reads, or that defines a name', async () => {
+      const preview = await opened()
+      const b = { path: 'posts/b.md', text: PREVIEWED['posts/b.md'] }
+      const before = preview.render(b)
+
+      // Typed as another record, which the site's own front matter for it is not.
+      const memo = '---\ntype: Bare\n---\n'
+      const a = { path: 'posts/a.md', text: memo }
+      expect(preview.render(a).diagnostics).not.toEqual([])
+      expect(preview.render(b)).toEqual(before)
+
+      // A draft saved under one name and then another defines its function once.
+      const text = '---\ntitle: D\n---\n<lem-fn hi()>hi</lem-fn>\n\n<lem.hi()>\n'
+      for (const path of ['posts/d.md', 'posts/e.md']) {
+        expect(preview.render({ path, text })).toMatchObject({
+          html: expect.any(String) as string,
+          diagnostics: [],
+        })
+      }
+      expect(preview.render(b)).toEqual(before)
+      preview.free()
+    })
+
+    it('should refuse the url a build could not write, where it stands', async () => {
+      const preview = await opened()
+      const text = '---\ntitle: A\nurl: /x/../y\n---\n'
+
+      expect(preview.render({ path: 'posts/a.md', text })).toEqual({
+        url: '/x/../y',
+        diagnostics: [
+          expect.objectContaining({
+            span: at(text, 'url: /x/../y'),
+            message: expect.stringContaining('names no file in the output') as string,
+          }),
+        ],
+      })
+      preview.free()
+    })
+
+    it('should refuse at its front matter a url its path gives', async () => {
+      const preview = await opened()
+      const text = '---\ntype: Memo\n---\n'
+      const { url, html, diagnostics } = preview.render({ path: 'x//y.md', text })
+
+      expect([url, html]).toEqual(['/x//y/', undefined])
+      expect(diagnostics.map(({ span }) => span)).toEqual([at(text, 'type: Memo')])
+      preview.free()
+    })
+
+    it('should read half a surrogate pair as the file would hold it', async () => {
+      const preview = await opened()
+      const text = '---\ntitle: A\n---\nx\ud83d\n'
+
+      expect(preview.render({ path: 'posts/a.md', text }).html).toContain('x\ufffd')
+      preview.free()
+    })
+
+    it('should show a page with its warnings, the core’s and the handlers’', async () => {
+      const silent: PreviewFactory = () => ({
+        marks: [{ name: 'sprite', produce: () => [] }],
+      })
+      const preview = await opened([bundlerPreview, highlighterPreview, silent])
+      const text = '---\ntitle: A\n---\n<lem-let unused = 1 />\nHello.\n'
+      const { html, diagnostics } = preview.render({ path: 'posts/a.md', text })
+
+      expect(html).toContain('Hello.')
+      expect(diagnostics.map(({ path, severity }) => [path, severity])).toEqual([
+        ['posts/a.md', 'warning'],
+        ['layouts.lem', 'warning'],
+      ])
+      preview.free()
+    })
+
     it('should report what stops a document at each step, where it stands', async () => {
       const preview = await opened()
       const why = (text: string, path = 'posts/a.md') => {
@@ -144,6 +209,7 @@ describe('Preview', () => {
       ])
       const render = '---\ntitle: A\n---\n<lem.site.posts[9].title>\n'
       expect(why(render)).toHaveLength(1)
+      expect(preview.render({ path: 'posts/a.md', text: render }).url).toBe('/posts/a/')
       const untyped = '---\ntitle: A\n---\n'
       expect(why(untyped, 'loose.md')).toEqual([
         [at(untyped, 'title: A'), expect.stringContaining('no glob in `site.lem`')],
@@ -210,6 +276,15 @@ describe('Preview', () => {
         new TypeError('`index.lem` is no document: no `.md`')
       )
       preview.free()
+    })
+  })
+
+  describe('free()', () => {
+    it('should leave nothing to render with', async () => {
+      const preview = await opened()
+      preview.free()
+
+      expect(() => preview.render({ path: 'posts/a.md', text: '' })).toThrow()
     })
   })
 })

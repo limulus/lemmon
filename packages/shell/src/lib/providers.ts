@@ -14,13 +14,13 @@ import {
   type AssetsContext,
 } from './plugins.ts'
 
-/** A file an {@link Plugin.assets} hook built, for the build to claim and write. */
+/** A file an {@link Plugin.assets} hook built, or the preview kit's, to claim and write. */
 export interface AssetFile {
   /** The url the hook named, as it named it. */
   url: string
   bytes: Uint8Array
-  /** The plugin whose hook built it. */
-  plugin: string
+  /** The plugin whose hook built it: none for the kit's. */
+  plugin?: string
 }
 
 /** What the plugins' asset hooks built: the manifest and files, and what went wrong. */

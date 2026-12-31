@@ -3,8 +3,8 @@ import { validateHeaderName, validateHeaderValue } from 'node:http'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { fields, validatePlugins, validatePreviews, type Plugin } from './plugins.ts'
-import { outputFile } from './write.ts'
+import { outputFile } from './output-file.ts'
+import { fields, validatePlugins, type Plugin } from './plugins.ts'
 
 /**
  * What a site's `lemmon.config.ts` exports by default:
@@ -355,21 +355,17 @@ function plugins(file: string, value: unknown): Plugin[] {
 function preview(file: string, config: Record<string, unknown>): { preview?: string } {
   const { preview: value } = config
   if (value === undefined) return {}
-  const refused = (message: string) => new ConfigError(file, message, { field: 'preview' })
   if (
     typeof value !== 'string' ||
     !value.endsWith('/') ||
     outputFile(value) === undefined
   ) {
-    throw refused(
+    throw new ConfigError(
+      file,
       '`preview` must be the url of a directory to write the preview kit in, a path from ' +
-        '`/` to `/`, as `/lemmon/`'
+        '`/` to `/`, as `/lemmon/`',
+      { field: 'preview' }
     )
-  }
-  try {
-    validatePreviews((config.plugins ?? []) as Plugin[])
-  } catch (error) {
-    throw refused((error as Error).message)
   }
   return { preview: value }
 }

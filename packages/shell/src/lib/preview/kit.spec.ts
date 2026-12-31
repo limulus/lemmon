@@ -1,7 +1,7 @@
-import { loadCore } from '@limulus/lemmon-core'
+import { loadCore, type JsonValue } from '@limulus/lemmon-core'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import type { OpenOptions, Preview } from './engine.ts'
@@ -9,7 +9,8 @@ import { builtPreview, kitOf, NOW, PREVIEWED, signer } from '../../mocks/preview
 import { configOf, project, tree } from '../../mocks/sites.ts'
 import { at } from '../../mocks/spans.ts'
 import { tempDir } from '../../mocks/temp-dir.ts'
-import { check } from '../build.ts'
+import { build, check } from '../build.ts'
+import { contentHash } from '../content-hash.ts'
 import { FILE_START } from '../diagnostics.ts'
 import type { Plugin } from '../plugins.ts'
 import { MANIFEST_URL } from './kit.ts'
@@ -21,13 +22,13 @@ const halved = (preview: Plugin['preview']): Plugin => ({ ...signer(), preview }
 async function refused(plugins: Plugin[], files: Record<string, string> = {}) {
   const { dir, result } = await builtPreview(files, plugins)
   expect(existsSync(join(dir, 'dist'))).toBe(false)
-  expect(result.preview).toEqual([])
+  expect(result.assets).toEqual([])
   return result.diagnostics.filter(({ severity }) => severity === 'error')
 }
 
 describe('the preview kit', () => {
   it('should be a manifest naming an engine, a core and a site by their content', async () => {
-    const { result, read } = await builtPreview()
+    const { dir, result, read } = await builtPreview()
     const { manifest, site } = kitOf(read)
     const generator = `Lemmon ${(await loadCore()).version}`
 
@@ -38,15 +39,21 @@ describe('the preview kit', () => {
       core: expect.stringMatching(/^\/preview\/core\.[A-Z2-7]{8}\.wasm$/) as string,
       site: expect.stringMatching(/^\/preview\/site\.[A-Z2-7]{8}\.json$/) as string,
     })
-    expect(result.preview).toEqual(
+    expect(result.assets).toEqual(
       [
+        '/a.HASH.js',
         manifest.engine,
         manifest.core,
         manifest.site,
         '/.well-known/net.limulus.lemmon.json',
       ].map((url) => url.slice(1))
     )
+    for (const url of [manifest.engine, manifest.core, manifest.site]) {
+      expect(url).toContain(contentHash(readFileSync(join(dir, 'dist', url))))
+    }
     expect(site.inputDir).toBe('www')
+    expect(site.templates[0].path).toBe('/@limulus/lemmon-shell/ambient.lem')
+    expect(JSON.stringify(site)).not.toContain(dir)
     expect(site.plugins).toEqual([
       { name: 'bundler', data: null },
       { name: 'highlighter', data: ['rust'] },
@@ -58,7 +65,7 @@ describe('the preview kit', () => {
     const [first, second] = [await builtPreview(), await builtPreview()]
 
     expect(first.dir).not.toBe(second.dir)
-    expect(first.result.preview).toEqual(second.result.preview)
+    expect(first.result.assets).toEqual(second.result.assets)
     expect(first.read(MANIFEST_URL)).toBe(second.read(MANIFEST_URL))
   })
 
@@ -89,7 +96,7 @@ describe('the preview kit', () => {
       env: {},
     })
 
-    expect(result.preview).toEqual([])
+    expect(result.assets).toEqual(['a.HASH.js'])
   })
 
   it('should be checked, and not written, by a check', async () => {
@@ -97,7 +104,7 @@ describe('the preview kit', () => {
     const config = { ...configOf(dir, ['assets/**'], [signer()]), preview: '/preview/' }
     const result = await check(config, { now: NOW, env: {} })
 
-    expect(result.preview).toHaveLength(4)
+    expect(result.assets).toHaveLength(5)
     expect(Object.keys(tree(dir))).not.toContain('dist/.well-known/net.limulus.lemmon.json')
   })
 
@@ -120,29 +127,51 @@ describe('the preview kit', () => {
     ])
   })
 
-  it('should refuse a half whose data fails, at the config', async () => {
+  it('should refuse a half that does not stand for its plugin, at the config', async () => {
     const module = new URL('../../mocks/signature.ts', import.meta.url)
-    const data = () => {
-      throw new Error('boom')
+    const half = (source: string) =>
+      pathToFileURL(join(tempDir({ 'half.mjs': source }), 'half.mjs'))
+    const why = async (preview: Plugin['preview']) => {
+      const [error, ...rest] = await refused([halved(preview)])
+      expect(rest).toEqual([])
+      expect(error.path).toMatch(/lemmon\.config\.ts$/)
+      expect(error.span).toEqual(FILE_START)
+      return error.message
     }
+    const failed = "the `signer` plugin's `preview` failed: it threw "
 
-    expect(await refused([halved({ module, data })])).toEqual([
-      {
-        path: expect.stringMatching(/lemmon\.config\.ts$/) as string,
-        span: FILE_START,
-        severity: 'error',
-        message: "the `signer` plugin's `preview.data` failed: it threw Error: boom",
-        labels: [],
-      },
-    ])
+    expect(
+      await why({
+        module,
+        data: () => {
+          throw new Error('boom')
+        },
+      })
+    ).toBe(`${failed}Error: boom`)
+    for (const data of [Promise.resolve(1), new Map(), () => 1, [NaN], { a: undefined }]) {
+      expect(await why({ module, data: () => data as unknown as JsonValue })).toBe(
+        `${failed}TypeError: its \`data\` returned what JSON does not hold`
+      )
+    }
+    expect(await why({ module: half('export const x = 1') })).toBe(
+      `${failed}TypeError: its \`module\` has no function as its default export`
+    )
+    expect(await why({ module: half("export default () => ({ marks: 'none' })") })).toBe(
+      `${failed}TypeError: \`marks\` of the plugin \`signer\` must be a list of handlers`
+    )
+    expect(await why({ module: half('export default () => ({})') })).toBe(
+      'the `signer` plugin has a `transformDocument` and a handler for `sprite` marks, ' +
+        'which its `preview` half does not, so a page would preview without it'
+    )
   })
 
   it('should refuse a half that uses a Node API, naming what it imports', async () => {
     const dir = tempDir({
       'half.js':
-        "import { readFileSync } from 'node:fs'\nexport default () => readFileSync",
+        "import 'node:fs'\nexport { default } from " +
+        JSON.stringify(fileURLToPath(new URL('../../mocks/signature.ts', import.meta.url))),
     })
-    const [error] = await refused([halved({ module: join(dir, 'half.js') })])
+    const [error] = await refused([halved({ module: pathToFileURL(join(dir, 'half.js')) })])
 
     expect(error.span).toEqual(FILE_START)
     expect(error.message).toMatch(
@@ -175,13 +204,29 @@ describe('the preview kit', () => {
     ])
   })
 
-  it('should refuse, before anything runs, a plugin a preview would leave out', async () => {
-    await expect(builtPreview({}, [halved(undefined)])).rejects.toThrow(
-      new TypeError(
-        'the plugin `signer` has `transformDocument` and no `preview`, the half of it a ' +
-          'preview runs in a browser, so a page would preview without it: give it one, ' +
-          "or leave the config's `preview` out"
-      )
+  it('should refuse a plugin a preview would leave out, and no other', async () => {
+    const assets: Plugin = { name: 'files', assets: () => ({ files: { '/f.txt': '' } }) }
+    const [error, ...rest] = await refused([halved(undefined), assets])
+
+    expect(rest).toEqual([])
+    expect(error.message).toBe(
+      'the `signer` plugin has a `transformDocument` and no `preview`, the half of it a ' +
+        'preview runs in a browser, so a page would preview without it: give it one, or ' +
+        "leave the config's `preview` out"
     )
+  })
+
+  it('should find a site in any directory, under the path its config gives', async () => {
+    const files = Object.entries(PREVIEWED).map(([path, text]) => [`site/${path}`, text])
+    const dir = project(Object.fromEntries(files) as Record<string, string>)
+    const config = {
+      ...configOf(dir, ['assets/**'], [signer()]),
+      input: join(dir, 'www', 'site'),
+      preview: '/preview/',
+    }
+    await build(config, { now: NOW, env: {} })
+    const { site } = kitOf((url) => readFileSync(join(dir, 'dist', url), 'utf8'))
+
+    expect(site.inputDir).toBe('www/site')
   })
 })

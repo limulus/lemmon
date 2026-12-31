@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest'
 
 import { FILE_START } from './diagnostics.ts'
 import { checkLinks, type LinkCheck } from './link-check.ts'
+import { outputFile } from './output-file.ts'
 import type { Generated } from './plugins.ts'
-import { OutputFiles, outputFile, type Output, type Writer } from './write.ts'
+import { OutputFiles, type Output, type Writer } from './write.ts'
 import { at } from '../mocks/spans.ts'
 
 const ORIGIN = 'https://limulus.net'

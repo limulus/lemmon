@@ -91,7 +91,6 @@ describe('build()', () => {
         ],
         assets: [],
         produced: [],
-        preview: [],
         copied: ['assets/site.css'],
         diagnostics: [],
         texts: expect.any(Map) as Map<string, string>,

@@ -25,20 +25,26 @@ export class LivePage {
    * Shows `html`, the page's next render. The render shown and the next are compared with
    * each other, never with the page, whose scripts have changed it since: a part the two
    * agree on is not touched, whatever a script made of it. Where they differ, a custom
-   * element, a script and a stylesheet are replaced whole, so that they run again, and
-   * anything else is changed in place.
+   * element, a script and a video are replaced whole, so that they start
+   * again, and anything else is changed in place. A `type="module"` script with a `src` the
+   * page has loaded is the exception: a browser runs one once, however often it is placed.
    *
    * What stands at the top of the window stays where it is, though what is above it grew
    * or shrank, which WebKit does not see to itself.
+   *
+   * It is for a page that has finished loading: the parser would add the rest of one that
+   * has not to what is made of it here.
    */
   update(html: string): void {
     const next = this.#parsed(html)
     const anchors = this.#anchors()
-    this.#patch(
-      this.#document.documentElement,
-      this.#shown.documentElement,
-      next.documentElement
-    )
+    this.#writing(() => {
+      this.#patch(
+        this.#document.documentElement,
+        this.#shown.documentElement,
+        next.documentElement
+      )
+    })
     this.#shown = next
     const anchor = anchors.find(({ element }) => element.isConnected)
     if (anchor === undefined) return
@@ -48,6 +54,34 @@ export class LivePage {
 
   #parsed(html: string): Document {
     return new this.#window.DOMParser().parseFromString(html, 'text/html')
+  }
+
+  /**
+   * Runs `patch`, placing what each script it adds writes with `document.write` after that
+   * script, as the parser would: of a page that has loaded, a write erases all there is.
+   */
+  #writing(patch: () => void): void {
+    const document = this.#document
+    const written = new Map<ChildNode, string>()
+    document.write = (...html: string[]) => {
+      const script = document.currentScript
+      if (script === null) return
+      written.set(script, (written.get(script) ?? '') + html.join(''))
+    }
+    document.writeln = (...html: string[]) => {
+      document.write(...html, '\n')
+    }
+    try {
+      patch()
+      // A script written here may write too, which adds it to those this goes through.
+      for (const [script, html] of written) {
+        script.after(this.#ready(document.createRange().createContextualFragment(html)))
+      }
+    } finally {
+      // What the document has of its own, over the prototype's.
+      Reflect.deleteProperty(document, 'write')
+      Reflect.deleteProperty(document, 'writeln')
+    }
   }
 
   /** Makes of `live`, which was `shown` before any script ran, what `next` is. */
@@ -63,57 +97,60 @@ export class LivePage {
     const nodes = standing(live, before)
     if (nodes === undefined) {
       // A script made this element's content its own, so no part of it can be told apart.
-      if (!alike(before, after)) live.replaceChildren(...after.map((n) => this.#made(n)))
+      if (shown.innerHTML === next.innerHTML) return
+      live.replaceChildren(...after.map((node) => this.#made(node)))
       return
     }
-    let start = 0
-    while (start < before.length && start < after.length) {
-      if (!same(before[start], after[start])) break
-      start++
-    }
-    let end = 0
-    while (end < before.length - start && end < after.length - start) {
-      if (!same(before[before.length - 1 - end], after[after.length - 1 - end])) break
-      end++
-    }
-    const gone = nodes.slice(start, before.length - end)
-    const come = after.slice(start, after.length - end)
-    const rest = nodes[before.length - end] as ChildNode | undefined
-    come.forEach((to, i) => {
-      const node = gone[i] as ChildNode | undefined
-      if (node === undefined) live.insertBefore(this.#made(to), rest ?? null)
-      else this.#replace(node, before[start + i], to)
-    })
-    for (const node of gone.slice(come.length)) node.remove()
-  }
-
-  /** Makes of `node`, which was `shown`, what `to` is: in place where that is safe. */
-  #replace(node: ChildNode, shown: ChildNode, to: ChildNode): void {
-    if (same(shown, to)) return
-    if (isElement(node) && isElement(shown) && isElement(to)) {
-      if (shown.localName === to.localName && !RUNS.test(to.localName)) {
-        this.#patch(node, shown, to)
+    const pairs = paired(before, after)
+    // What comes is placed before what goes, so that `at` is in the page to place it by.
+    let at = 0
+    after.forEach((to, i) => {
+      const from = pairs.get(i)
+      if (from === undefined) {
+        live.insertBefore(this.#made(to), (nodes[at] as ChildNode | undefined) ?? null)
         return
       }
-    } else if (shown.nodeType === to.nodeType) {
-      node.nodeValue = to.nodeValue
-      return
-    }
-    node.replaceWith(this.#made(to))
+      if (markup(before[from]) !== markup(to)) this.#replace(nodes[from], before[from], to)
+      at = from + 1
+    })
+    const kept = new Set(pairs.values())
+    nodes
+      .filter((_, i) => !kept.has(i))
+      .forEach((node) => {
+        node.remove()
+      })
   }
 
   /**
-   * `node` as the page's own, its scripts made anew, since one the parser made for a
-   * document that runs none never runs.
+   * Makes of `node`, which was `shown`, what `to` is, a node of the same name: in place
+   * where that is safe.
    */
+  #replace(node: ChildNode, shown: ChildNode, to: ChildNode): void {
+    if (!isElement(to)) node.nodeValue = to.nodeValue
+    else if (RUNS.test(to.localName)) node.replaceWith(this.#made(to))
+    else this.#patch(node as Element, shown as Element, to)
+  }
+
+  /** `node` as the page's own, ready to be placed. */
   #made(node: ChildNode): Node {
-    const made = this.#document.importNode(node, true)
-    if (!isElement(made)) return made
-    if (made.localName === 'script') return this.#script(made)
-    for (const script of made.querySelectorAll('script')) {
+    const fragment = this.#document.createDocumentFragment()
+    fragment.append(this.#document.importNode(node, true))
+    return this.#ready(fragment)
+  }
+
+  /**
+   * `fragment`, as parsed, ready to be placed in the page: its scripts made anew, since one
+   * the parser made for a document that runs none never runs, and what a `<noscript>` holds
+   * as the text it is where they do.
+   */
+  #ready(fragment: DocumentFragment): DocumentFragment {
+    for (const element of fragment.querySelectorAll('noscript')) {
+      element.textContent = element.innerHTML
+    }
+    for (const script of fragment.querySelectorAll('script')) {
       script.replaceWith(this.#script(script))
     }
-    return made
+    return fragment
   }
 
   #script(from: Element): HTMLScriptElement {
@@ -147,8 +184,11 @@ export class LivePage {
   }
 }
 
-/** Elements that run, or that a script defines, and so are never changed in place. */
-const RUNS = /^(?:script|style|link|template)$|-/
+/**
+ * Elements that run, play, or that a script defines, and so are never changed in place, with
+ * those whose children are not what they show.
+ */
+const RUNS = /^(?:script|video|audio|template|noscript)$|-/
 
 function assertWindow(window: unknown): asserts window is Window & typeof globalThis {
   if (window === null) throw new TypeError('the document is open in no window')
@@ -156,37 +196,81 @@ function assertWindow(window: unknown): asserts window is Window & typeof global
 
 const isElement = (node: Node): node is Element => node.nodeType === 1
 
-/**
- * Whether two parsed nodes are the same markup. `isEqualNode` does not look inside a
- * `<template>`, so one that holds any is compared as text too.
- */
-function same(a: Node, b: Node): boolean {
-  if (!a.isEqualNode(b)) return false
-  if (!isElement(a) || !(a.localName === 'template' || a.querySelector('template'))) {
-    return true
-  }
-  return a.outerHTML === (b as Element).outerHTML
-}
+/** What `node` is written as: two of one name are the same where this is. */
+const markup = (node: ChildNode): string =>
+  isElement(node) ? node.outerHTML : `${node.nodeName} ${node.nodeValue}`
 
-const alike = (a: readonly Node[], b: readonly Node[]): boolean =>
-  a.length === b.length && a.every((node, i) => same(node, b[i]))
+const named = (node: ChildNode): string =>
+  isElement(node) ? `${node.localName} ${node.id}` : node.nodeName
 
 /**
  * The child of `live` that each of `shown`, its children before any script ran, stands as,
  * past any a script added; or `undefined` where one of them cannot be found.
  */
 function standing(live: Element, shown: readonly ChildNode[]): ChildNode[] | undefined {
-  const nodes: ChildNode[] = []
-  let at = live.firstChild
-  for (const node of shown) {
-    while (at !== null && !(at.nodeName === node.nodeName && idOf(at) === idOf(node))) {
-      at = at.nextSibling
-    }
-    if (at === null) return undefined
-    nodes.push(at)
-    at = at.nextSibling
-  }
-  return nodes
+  const pairs = paired([...live.childNodes], shown, [markup, named])
+  if (pairs.size < shown.length) return undefined
+  return shown.map((_, i) => live.childNodes[pairs.get(i)!])
 }
 
-const idOf = (node: Node): string => (isElement(node) ? node.id : '')
+/**
+ * Which of `before` each of `after` is, by their indexes, both in order: as many as can be
+ * of the same markup, and between those as many as can be of the same name, or whatever
+ * else `keys` say in turn.
+ */
+function paired(
+  before: readonly ChildNode[],
+  after: readonly ChildNode[],
+  [key, ...keys]: ((node: ChildNode) => string)[] = [markup, (node) => node.nodeName]
+): Map<number, number> {
+  const pairs = new Map<number, number>()
+  const common = longestCommon(before.map(key), after.map(key))
+  let [i, j] = [0, 0]
+  for (const [nextI, nextJ] of [...common, [before.length, after.length]]) {
+    if (keys.length > 0 && nextI > i && nextJ > j) {
+      const between = paired(before.slice(i, nextI), after.slice(j, nextJ), keys)
+      for (const [b, a] of between) pairs.set(j + b, i + a)
+    }
+    if (nextI < before.length) pairs.set(nextJ, nextI)
+    ;[i, j] = [nextI + 1, nextJ + 1]
+  }
+  return pairs
+}
+
+/** The most cells {@link longestCommon} fills: a thousand changed children by a thousand. */
+const CELLS = 1_000_000
+
+/**
+ * The longest common subsequence of `a` and `b`, as the pairs of indexes it is at, or only
+ * what they start and end with alike where what is between is too long to compare.
+ */
+function longestCommon(a: readonly string[], b: readonly string[]): [number, number][] {
+  let start = 0
+  while (start < a.length && start < b.length && a[start] === b[start]) start++
+  let [m, n] = [a.length, b.length]
+  while (m > start && n > start && a[m - 1] === b[n - 1]) [m, n] = [m - 1, n - 1]
+  const pairs = a.slice(0, start).map((_, i): [number, number] => [i, i])
+  const width = n - start + 1
+  if ((m - start) * (n - start) <= CELLS) {
+    // `lengths[i * width + j]` is the length for what follows `start + i` and `start + j`.
+    const lengths = new Uint32Array((m - start + 1) * width)
+    for (let i = m - start - 1; i >= 0; i--) {
+      for (let j = n - start - 1; j >= 0; j--) {
+        const at = i * width + j
+        lengths[at] =
+          a[start + i] === b[start + j]
+            ? lengths[at + width + 1] + 1
+            : Math.max(lengths[at + width], lengths[at + 1])
+      }
+    }
+    let [i, j] = [0, 0]
+    while (lengths[i * width + j] > 0) {
+      const at = i * width + j
+      if (a[start + i] === b[start + j]) pairs.push([start + i++, start + j++])
+      else if (lengths[at + width] >= lengths[at + 1]) i++
+      else j++
+    }
+  }
+  for (let i = m; i < a.length; i++) pairs.push([i, n + i - m])
+  return pairs
+}

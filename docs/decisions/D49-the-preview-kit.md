@@ -33,9 +33,9 @@ editor told only a site's address finds the kit. The three files it names go whe
 says, since nothing has to guess them and `/.well-known/` is for finding things, not for
 holding megabytes. The name is under a domain Lemmon's author holds, reversed, so that it
 cannot be another tool's (Eric, 2026-12-31). It is not in IANA's registry, which RFC 8615
-asks for; register it if sites other than limulus.net come to publish one. It describes what
-Lemmon publishes of a site, not previews alone: an editor that checks types is to use the
-same core and site.
+asks for; register it if sites other than limulus.net come to publish one. The core and the
+site it names are for the kit's own engine to open, and their form is no contract: an editor
+that is to check types gets that from an engine that exports it.
 
 **The engine is the shell's code, not a second shell.** The front-matter reader, the
 document transforms, the typing of a page by its glob and the resolving of marks each moved
@@ -46,19 +46,23 @@ specs.
 
 **A plugin says what stands for it in a browser**: `preview: {module, data?}`, a module
 whose default export makes the plugin's `transformDocument` and `marks` from JSON the
-build captured after the asset hooks ran. A plugin with either hook and no half is refused
-at config load where the site names `preview`, since a page would otherwise preview as the
-site never publishes it (invariant 10). The claims a preview compiles under are its halves'
-own, so a half that answers less than its plugin is warned at as any plugin is.
+build captured after the asset hooks ran. A plugin with either hook and no half is an error
+where the site names `preview`, since a page would otherwise preview as the site never
+publishes it (invariant 10), and so is a half that answers fewer marks than its plugin. The
+build makes each half in Node to see that, so that a fault in one stops a build, which its
+author is watching, and not a preview.
 `bundler()`'s half writes the page's styles in a `<style>`, since a preview has nowhere to
 serve a stylesheet from.
 
 **A render keeps nothing.** Each starts from the built site, with the one document put in
 or replaced, in path order. A draft never shows in another draft's list, as it would not
-once either is published.
+once either is published. The core holds the units it compiled, so the engine compiles the
+site's own document back over the edited one after each render.
 
 **The page is updated in place.** The engine also exports `LivePage`, run in the page
-shown, which compares each render with the one before and changes only what differs. It
+shown, which compares each render with the one before and changes only what differs. Children are
+paired by a longest common subsequence, of their markup and then of their names, since one
+keystroke can change a page in several places: a footnote's reference and its note. It
 never compares a render with the page, because a site's scripts change the page: limulus.net
 has a map that appends its canvas to its element, and demos that replace their content.
 What stands at the top of the window is held where it is.

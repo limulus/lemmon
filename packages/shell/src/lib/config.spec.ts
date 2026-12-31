@@ -235,18 +235,6 @@ describe('loadConfig()', () => {
         )
       }
     })
-
-    it('should refuse a plugin whose hooks a preview would leave out', async () => {
-      const half = "preview: { module: '/half.js' }"
-      const hook = 'transformDocument: (d) => d.body'
-      const marks = "marks: [{ name: 'x', produce: () => [] }]"
-      const error = await refusal(naming("'/p/'", `[{ name: 'a', ${marks} }]`))
-      const plugins = `[{ name: 'a', assets: () => ({}) }, { name: 'b', ${hook}, ${half} }]`
-
-      expect(error.field).toBe('preview')
-      expect(error.message).toMatch(/: the plugin `a` has `marks` and no `preview`, /)
-      expect((await loadConfig(configFile(naming("'/p/'", plugins)))).preview).toBe('/p/')
-    })
   })
 
   describe('plugins', () => {
@@ -311,11 +299,13 @@ describe('loadConfig()', () => {
       expect(await half("{ module: 'x', marks: [] }")).toBe(
         '`preview` of the plugin `a` has `marks`, which is none of its fields: `module`, `data`'
       )
-      expect(await half('{}')).toBe(
-        '`preview.module` of the plugin `a` must be a path or a `file:` URL'
-      )
+      for (const module of ['{}', "{ module: '/x.js' }", "{ module: new URL('data:,') }"]) {
+        expect(await half(module)).toBe(
+          '`preview.module` of the plugin `a` must be a `file:` URL'
+        )
+      }
       for (const data of ['{}', 'async () => 1']) {
-        expect(await half(`{ module: 'x', data: ${data} }`)).toBe(
+        expect(await half(`{ module: new URL('file:///x.js'), data: ${data} }`)).toBe(
           '`preview.data` of the plugin `a` must be a function that returns its data as it runs'
         )
       }

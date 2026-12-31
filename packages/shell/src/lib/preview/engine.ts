@@ -6,7 +6,6 @@
 
 import {
   instantiate,
-  type CodePayload,
   type Core,
   type DataInput,
   type Diagnostic,
@@ -18,16 +17,17 @@ import {
 } from '@limulus/lemmon-core'
 
 import { assert } from '../assert.ts'
-import { hasError } from '../diagnostics.ts'
+import { hasError, pageSpan } from '../diagnostics.ts'
 import { readPage } from '../front-matter.ts'
-import { collecting, entryOf, typedAs, type Collecting } from '../pages.ts'
+import { outputFile, unwritable } from '../output-file.ts'
 import {
-  claimsOf,
-  resolvePage,
-  validatePlugins,
-  type Plugin,
-  type PreviewFactory,
-} from '../plugins.ts'
+  collecting,
+  entryOf,
+  typedAs,
+  type Collecting,
+  type CompiledPage,
+} from '../pages.ts'
+import { claimsOf, resolvePage, type Plugin, type PreviewFactory } from '../plugins.ts'
 import { transformed } from '../transform.ts'
 
 /** What a build captured of its site: the kit's site file, as JSON. */
@@ -43,16 +43,16 @@ export interface PreviewSite {
   templates: SourceFileInput[]
   /** Every page, each document as the plugins' transforms left it. */
   pages: SourceFileInput[]
-  /** What the build loaded, without `build`. */
-  data: Required<Pick<DataInput, 'sources' | 'pages'>>
+  /** What the build loaded of each `from` binding. */
+  sources: NonNullable<DataInput['sources']>
   /** Each plugin with a preview half, in the config's order, and that half's data. */
   plugins: { name: string; data: JsonValue }[]
 }
 
 /** What the kit's engine opens a preview with. */
 export interface OpenOptions {
-  /** The kit's `.wasm`: its bytes, or the module they compile to. */
-  core: BufferSource | WebAssembly.Module
+  /** The kit's `.wasm`. */
+  core: BufferSource
   /** The kit's site file, parsed. */
   site: PreviewSite
   /** `build.time`: the current time when omitted. */
@@ -66,8 +66,8 @@ export interface PreviewResult {
   /** The page, unless an error stopped it. */
   html?: string
   /**
-   * What `lem build` would report of this document but its links, which are not checked.
-   * A position is in the document's text as the plugins' transforms left it: as it was
+   * What `lem build` would report of this document but its links, and whether another file
+   * is written where its page is, neither of which is checked. A position is in the document's text as the plugins' transforms left it: as it was
    * given, for one that only appends.
    */
   diagnostics: Diagnostic[]
@@ -81,19 +81,18 @@ const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
  * `open` is this with the kit's glue and factories.
  *
  * It rejects where the site does not open, which no edit causes: a kit whose files are
- * not one build's, or a preview half that is no plugin.
+ * not one build's.
  */
 export async function open(
   glue: WasmBoundary,
   factories: readonly PreviewFactory[],
   { core: wasm, site, now = new Date() }: OpenOptions
 ): Promise<Preview> {
-  const plugins = validatePlugins(
-    site.plugins.map(({ name, data }, i) => ({ name, ...factories[i](data) }))
-  )
+  // The build ran each factory with this data, and checked what it made.
+  const plugins = site.plugins.map(({ name, data }, i) => ({ ...factories[i](data), name }))
   // Compiled apart from the instantiation, which is synchronous, since a browser may
   // refuse to compile a module this large on its main thread.
-  const module = wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm)
+  const module = await WebAssembly.compile(wasm)
   return new Preview(instantiate(glue, module, site.version), plugins, site, now)
 }
 
@@ -104,7 +103,6 @@ export class Preview {
   readonly #site: PreviewSite
   readonly #build: JsonValue
   readonly #globs: Collecting[]
-  readonly #payloads = new Map<string, CodePayload>()
 
   constructor(core: Core, plugins: readonly Plugin[], site: PreviewSite, now: Date) {
     this.#core = core
@@ -115,7 +113,6 @@ export class Preview {
     const first = core.compile(site.templates, host)
     this.#globs = collecting(first.sources)
     const second = core.compile(site.pages)
-    this.#keep(second.payloads)
     const diagnostics = [...first.diagnostics, ...second.diagnostics]
     const failure = diagnostics.find(({ severity }) => severity === 'error')
     if (failure !== undefined) {
@@ -133,8 +130,11 @@ export class Preview {
    * It throws for a path that is no document's, and where the core trapped, which leaves
    * the whole module unable to run again: the page that loaded it has to be reloaded.
    */
-  render({ path, text }: { path: string; text: string }): PreviewResult {
+  render(document: { path: string; text: string }): PreviewResult {
+    const { path } = document
     if (!path.endsWith('.md')) throw new TypeError(`\`${path}\` is no document: no \`.md\``)
+    // As the file would hold it: half a surrogate pair has no UTF-8 form.
+    const text = document.text.replace(/\p{Cs}/gu, '\uFFFD')
     const { page, diagnostics } = readPage(path, text, { inputDir: this.#site.inputDir })
     if (page === undefined) return { diagnostics }
     const { text: body, diagnostics: failed } = transformed(path, text, page, this.#plugins)
@@ -142,20 +142,38 @@ export class Preview {
     if (hasError(diagnostics)) return { diagnostics }
     const typed = typedAs({ kind: 'document', path, text: body }, page, this.#globs)
     if ('refused' in typed) return { diagnostics: [...diagnostics, typed.refused] }
-    const compiled = this.#core.compile([typed.file])
-    diagnostics.push(...compiled.diagnostics)
+    const { url, html, diagnostics: found } = this.#rendered(typed)
+    // The core holds the edited document until another is compiled over it, and would read
+    // the next render's site through it: the site's own goes back, or nothing where it has
+    // none. A core that trapped threw above, and compiles nothing again.
+    const built = this.#site.pages.find((file) => file.path === path)
+    this.#core.compile([built ?? { path, text: '' }])
+    return { url, html, diagnostics: [...diagnostics, ...found] }
+  }
+
+  /** Renders the document `file`, typed as `page`, in the site as it was built. */
+  #rendered({ file, page }: { file: SourceFileInput; page?: CompiledPage }): PreviewResult {
+    const { path } = file
+    const { diagnostics, payloads } = this.#core.compile([file])
     if (hasError(diagnostics)) return { diagnostics }
-    this.#keep(compiled.payloads)
-    assert(typed.page !== undefined, 'the core refuses a page typed as nothing')
-    const data = this.#with(path, typed.page.binding, entryOf(typed.page))
+    assert(page !== undefined, 'the core refuses a page typed as nothing')
+    const data = this.#with(path, page.binding, entryOf(page))
     diagnostics.push(...this.#core.loadData(data))
     if (hasError(diagnostics)) return { diagnostics }
     const url = this.#core.plan().find((planned) => planned.path === path)?.url
+    assert(url !== undefined, 'the document loaded, and the host names the url field')
+    if (outputFile(url) === undefined) {
+      const span = page.page.loaded.spans.url ?? pageSpan(page.page)
+      return { url, diagnostics: [...diagnostics, unwritable(path, span, url)] }
+    }
     const rendered = this.#core.render({ path })
     diagnostics.push(...rendered.diagnostics)
     if (rendered.html === null) return { url, diagnostics }
-    const marks = { path, plugins: this.#plugins, payloads: this.#payloads }
-    const resolved = resolvePage(rendered, marks)
+    const resolved = resolvePage(rendered, {
+      path,
+      plugins: this.#plugins,
+      payloads: new Map(payloads.map((payload) => [payload.id, payload])),
+    })
     diagnostics.push(...resolved.diagnostics)
     for (const { url: file, plugin, mark } of resolved.files) {
       diagnostics.push({
@@ -176,24 +194,17 @@ export class Preview {
     this.#core.free()
   }
 
-  /** Keeps each code block's payload, which a render names by an id made of its content. */
-  #keep(payloads: readonly CodePayload[]): void {
-    for (const payload of payloads) this.#payloads.set(payload.id, payload)
-  }
-
   /**
-   * The built site's data with `entry` as the page at `path`, in the collection `binding`
-   * names or among the pages no glob holds, in path order, as the walk finds a page.
+   * The built site's data with `entry` as the page at `path`: in the collection `binding`
+   * names, in path order, as the walk finds a page; or alone where no glob holds it, since
+   * no page can read another that none does.
    */
   #with(path: string, binding: string | undefined, entry: LoadedValue): DataInput {
-    const { sources, pages } = this.#site.data
-    const placed = (list: readonly LoadedValue[]) =>
-      [...list.filter((other) => other.path !== path), entry].sort((a, b) =>
-        a.path! < b.path! ? -1 : 1
-      )
+    const { sources } = this.#site
     const ambient = { build: this.#build }
-    if (binding === undefined) return { ambient, sources, pages: placed(pages) }
-    const collection = placed(sources[binding] as LoadedValue[])
-    return { ambient, sources: { ...sources, [binding]: collection }, pages }
+    if (binding === undefined) return { ambient, sources, pages: [entry] }
+    const others = (sources[binding] as LoadedValue[]).filter((page) => page.path !== path)
+    const collection = [...others, entry].sort((a, b) => (a.path! < b.path! ? -1 : 1))
+    return { ambient, sources: { ...sources, [binding]: collection } }
   }
 }

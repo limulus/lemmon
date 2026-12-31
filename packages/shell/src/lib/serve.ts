@@ -14,7 +14,7 @@ import { extname, join } from 'node:path'
 import { WebSocketServer } from 'ws'
 
 import { contains, type ServerHeader } from './config.ts'
-import { outputFile } from './write.ts'
+import { outputFile } from './output-file.ts'
 
 /** What {@link serve} serves, and where. */
 export interface ServeOptions {
