@@ -3,7 +3,8 @@ import { validateHeaderName, validateHeaderValue } from 'node:http'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { fields, validatePlugins, type Plugin } from './plugins.ts'
+import { fields, validatePlugins, validatePreviews, type Plugin } from './plugins.ts'
+import { outputFile } from './write.ts'
 
 /**
  * What a site's `lemmon.config.ts` exports by default:
@@ -64,6 +65,15 @@ export interface Config {
    * `bundler()`, produces only where it is listed.
    */
   plugins?: Plugin[]
+  /**
+   * The url of the directory a build writes the preview kit in, a path from `/` to `/`:
+   * `/preview/`. The kit is what an editor needs to render a document of the site as the
+   * build would, without Node (D49): the core, the engine that drives it in a browser, and
+   * everything the site compiles and loads — its templates, its data files and every
+   * document, whole — so a site whose sources are not public names none. No kit is written
+   * when omitted.
+   */
+  preview?: string
   /** How the dev server serves the output. */
   dev?: DevConfig
 }
@@ -121,6 +131,8 @@ export interface LoadedConfig {
   served: string[]
   passthrough: string[]
   plugins: Plugin[]
+  /** {@link Config.preview}, if the config names one. */
+  preview?: string
   /** {@link Config.dev}, its `headers` none where it names none. */
   dev: { headers: Record<string, string> }
 }
@@ -152,6 +164,7 @@ const FIELDS: readonly string[] = [
   'served',
   'passthrough',
   'plugins',
+  'preview',
   'dev',
 ] satisfies (keyof Config)[]
 
@@ -216,6 +229,7 @@ function validated(file: string, exported: unknown): LoadedConfig {
     served: served(file, config.served),
     passthrough: globs(file, config.passthrough),
     plugins: plugins(file, config.plugins),
+    ...preview(file, config),
     dev: dev(file, config.dev),
   }
 }
@@ -331,6 +345,33 @@ function plugins(file: string, value: unknown): Plugin[] {
   } catch (error) {
     throw new ConfigError(file, (error as Error).message, { field: 'plugins' })
   }
+}
+
+/**
+ * `{preview}`, the kit's directory, or nothing where it is omitted: refused unless it is
+ * the url of a directory, as a page's is, and every plugin has the half a preview runs.
+ * Read after `plugins`, which it takes as checked.
+ */
+function preview(file: string, config: Record<string, unknown>): { preview?: string } {
+  const { preview: value } = config
+  if (value === undefined) return {}
+  const refused = (message: string) => new ConfigError(file, message, { field: 'preview' })
+  if (
+    typeof value !== 'string' ||
+    !value.endsWith('/') ||
+    outputFile(value) === undefined
+  ) {
+    throw refused(
+      '`preview` must be the url of a directory to write the preview kit in, a path from ' +
+        '`/` to `/`, as `/preview/`'
+    )
+  }
+  try {
+    validatePreviews((config.plugins ?? []) as Plugin[])
+  } catch (error) {
+    throw refused((error as Error).message)
+  }
+  return { preview: value }
 }
 
 function dev(file: string, value: unknown): LoadedConfig['dev'] {

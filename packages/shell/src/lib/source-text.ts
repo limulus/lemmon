@@ -14,10 +14,14 @@ export class SourceText {
   readonly text: string
   /** The string index each line starts at. */
   readonly #lineStarts: number[] = [0]
+  /** The byte offset each line starts at. */
+  readonly #lineBytes: number[] = [0]
 
   constructor(text: string) {
     this.text = text
     for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) {
+      const bytes = utf8Length(text.slice(this.#lineStarts.at(-1), i + 1))
+      this.#lineBytes.push(this.#lineBytes.at(-1)! + bytes)
       this.#lineStarts.push(i + 1)
     }
   }
@@ -44,7 +48,10 @@ export class SourceText {
     if (splitsSurrogatePair(this.text, index)) {
       throw new RangeError(`index ${index} splits a surrogate pair`)
     }
-    return Buffer.byteLength(this.text.slice(0, index), 'utf8')
+    const line = this.#lineOf(index)
+    return (
+      this.#lineBytes[line] + utf8Length(this.text.slice(this.#lineStarts[line], index))
+    )
   }
 
   /**
@@ -124,7 +131,12 @@ export class SourceText {
   }
 
   #position(index: number): Position {
-    // The last line start at or before `index`.
+    const line = this.#lineOf(index)
+    return { line, character: index - this.#lineStarts[line] }
+  }
+
+  /** The line the string index `index` is on: the last one starting at or before it. */
+  #lineOf(index: number): number {
     let low = 0
     let high = this.#lineStarts.length - 1
     while (low < high) {
@@ -132,9 +144,14 @@ export class SourceText {
       if (this.#lineStarts[mid] <= index) low = mid
       else high = mid - 1
     }
-    return { line: low, character: index - this.#lineStarts[low] }
+    return low
   }
 }
+
+const encoder = new TextEncoder()
+
+/** How many bytes `text` is in UTF-8, without Node's `Buffer`, which no browser has. */
+const utf8Length = (text: string): number => encoder.encode(text).length
 
 /**
  * How many units of a line a frame shows: a line up to this long — what source wrapped at

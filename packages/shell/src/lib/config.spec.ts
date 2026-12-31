@@ -135,7 +135,7 @@ describe('loadConfig()', () => {
 
       expect(error.field).toBe('passthru')
       expect(error.message).toMatch(
-        /: unknown field `passthru`; a config has `input`, `output`, `origin`, `served`, `passthrough`, `plugins`, `dev`$/
+        /: unknown field `passthru`; a config has `input`, `output`, `origin`, `served`, `passthrough`, `plugins`, `preview`, `dev`$/
       )
     })
 
@@ -212,6 +212,43 @@ describe('loadConfig()', () => {
     })
   })
 
+  describe('preview', () => {
+    const naming = (preview: string, plugins = '[]') =>
+      `export default { input: 'www', output: 'dist', plugins: ${plugins}, preview: ${preview} }`
+
+    it('should take the url of a directory, and default to none', async () => {
+      const omitted = "export default { input: 'www', output: 'dist', preview: '/kit/' }"
+
+      expect((await loadConfig(configFile(naming("'/a/b/'")))).preview).toBe('/a/b/')
+      expect((await loadConfig(configFile(omitted))).preview).toBe('/kit/')
+      expect(await loadConfig(configFile(naming('undefined')))).not.toHaveProperty(
+        'preview'
+      )
+    })
+
+    it('should refuse anything else', async () => {
+      for (const preview of ['true', "''", "'preview/'", "'/preview'", "'/../'", "'//'"]) {
+        const error = await refusal(naming(preview))
+        expect(error.field).toBe('preview')
+        expect(error.message).toMatch(
+          /: `preview` must be the url of a directory to write the preview kit in, a path from `\/` to `\/`, as `\/preview\/`$/
+        )
+      }
+    })
+
+    it('should refuse a plugin whose hooks a preview would leave out', async () => {
+      const half = "preview: { module: '/half.js' }"
+      const hook = 'transformDocument: (d) => d.body'
+      const marks = "marks: [{ name: 'x', produce: () => [] }]"
+      const error = await refusal(naming("'/p/'", `[{ name: 'a', ${marks} }]`))
+      const plugins = `[{ name: 'a', assets: () => ({}) }, { name: 'b', ${hook}, ${half} }]`
+
+      expect(error.field).toBe('preview')
+      expect(error.message).toMatch(/: the plugin `a` has `marks` and no `preview`, /)
+      expect((await loadConfig(configFile(naming("'/p/'", plugins)))).preview).toBe('/p/')
+    })
+  })
+
   describe('plugins', () => {
     /** A config listing `plugins`, the source of a JavaScript expression. */
     const listing = (plugins: string) =>
@@ -263,6 +300,23 @@ describe('loadConfig()', () => {
         const value = name === '' ? "''" : name
         expect(await refused(`[{ name: ${value} }]`)).toBe(
           '`plugins[0].name` must be a non-empty string'
+        )
+      }
+    })
+
+    it('should refuse a preview half that is not one', async () => {
+      const half = (preview: string) => refused(`[{ name: 'a', preview: ${preview} }]`)
+
+      expect(await half("'x.ts'")).toBe('`preview` of the plugin `a` must be an object')
+      expect(await half("{ module: 'x', marks: [] }")).toBe(
+        '`preview` of the plugin `a` has `marks`, which is none of its fields: `module`, `data`'
+      )
+      expect(await half('{}')).toBe(
+        '`preview.module` of the plugin `a` must be a path or a `file:` URL'
+      )
+      for (const data of ['{}', 'async () => 1']) {
+        expect(await half(`{ module: 'x', data: ${data} }`)).toBe(
+          '`preview.data` of the plugin `a` must be a function that returns its data as it runs'
         )
       }
     })
@@ -363,7 +417,7 @@ describe('loadConfig()', () => {
 
       expect(await refused(seo(', transformOutput: (file) => file'))).toBe(
         'the plugin `seo` has `transformOutput`, which this shell does not run; a plugin ' +
-          'has `name`, `transformDocument`, `assets`, `marks`'
+          'has `name`, `transformDocument`, `assets`, `marks`, `preview`'
       )
       expect(await loaded(seo(''))).toHaveLength(1)
     })

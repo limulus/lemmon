@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { cssLinks, htmlLinks, refreshUrl, xmlLinks } from './link-scan.ts'
+import { cssLinks } from './css-links.ts'
+import { htmlLinks, refreshUrl, xmlLinks } from './link-scan.ts'
 
 const PAGE = 'https://limulus.net/feed/a/'
 

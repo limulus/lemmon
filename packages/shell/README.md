@@ -178,6 +178,7 @@ export default {
 | `passthrough` | Globs, relative to `input`, of files copied to the output unchanged     |
 | `served`      | Paths the host answers itself, such as redirects, for the link check    |
 | `plugins`     | The plugins the build runs, in the order their hooks run                |
+| `preview`     | Where to write what an editor needs to preview a document in a browser  |
 | `dev.headers` | Headers `lem dev` adds to every response, as the site's host sends them |
 
 `origin` makes the links in a feed's copy of each post absolute, and tells the link check

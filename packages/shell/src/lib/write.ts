@@ -38,18 +38,18 @@ export function outputFile(url: string): string | undefined {
 
 /**
  * What writes an output file: a page, a passthrough file copied as it is, a plugin's
- * asset hook, or a plugin's producer, for a page.
+ * asset hook, a plugin's producer, for a page, or the preview kit.
  */
 export interface Writer {
   /**
    * The page's path, or the passthrough file's, relative to the input directory — or the
    * file the producer's mark stands in, or the config file, absolute, which lists the
-   * plugin whose asset hook built the file.
+   * plugin whose asset hook built the file, or names the preview kit's directory.
    */
   path: string
   /**
    * Where the page's url stands, or the producer's mark; none for a passthrough file or
-   * an asset hook's, which are placed at the file's start.
+   * an asset hook's or the kit's, which are placed at the file's start.
    */
   span?: Span
   /** Which of its generator's pages the page is, where a generator made it (D43). */
@@ -178,8 +178,8 @@ export class WriteError extends Error {
 
 /**
  * Writes each page to its file under `output`, then each file a plugin `built` — an
- * asset hook's, then a producer's, as the build lists them — and copies each
- * passthrough file — a path relative to `input` — to the same path under `output`,
+ * asset hook's, then a producer's, as the build lists them, then the preview kit's — and
+ * copies each passthrough file — a path relative to `input` — to the same path under `output`,
  * creating directories as needed. The bytes are written as they are, and nothing
  * already in `output` is removed: a file no page, plugin or passthrough names is left
  * where it is.

@@ -11,7 +11,7 @@ import { strict as assert } from 'node:assert'
 import { Buffer } from 'node:buffer'
 
 import type { LoadedConfig } from './config.ts'
-import { hasError } from './diagnostics.ts'
+import { FILE_START, hasError, pageSpan } from './diagnostics.ts'
 import { forEntry } from './front-matter.ts'
 import { checkLinks } from './link-check.ts'
 import { envelope, withBodies, type Environment } from './load.ts'
@@ -19,11 +19,13 @@ import {
   pageName,
   resolvePage,
   validatePlugins,
+  validatePreviews,
   type Generated,
   type Plugin,
   type ProducedFile,
 } from './plugins.ts'
-import { compileSite, FILE_START, pageSpan, type Program } from './program.ts'
+import { previewKit, type KitFile } from './preview/kit.ts'
+import { compileSite, type Program } from './program.ts'
 import { provided, type AssetFile } from './providers.ts'
 import { rebaseLinks } from './rebase.ts'
 import { discover } from './site.ts'
@@ -65,6 +67,11 @@ export interface CheckResult {
    * first written — once, however many pages wrote it. Empty when the build stopped.
    */
   produced: string[]
+  /**
+   * Each file of the preview kit (D49), relative to the output directory, `kit.json` last:
+   * none where the config names no `preview`. Empty when the build stopped.
+   */
+  preview: string[]
   /**
    * Each passthrough file copied, or that a build would copy, by its path under the
    * input and the output both.
@@ -116,9 +123,10 @@ export interface BuildResult extends CheckResult {
  * build pipeline this shell has (docs/architecture.md §Build pipeline): discover and
  * transform each document with the config's plugins, build their assets, compile, load,
  * plan, render each document's body and load again with the bodies in `build.bodies`
- * (D46), render each page and resolve its marks with the plugins, check every link in
- * what it would write (D47), write the pages, the files their asset hooks and producers
- * built, and copy the passthrough files.
+ * (D46), render each page and resolve its marks with the plugins, make the preview kit
+ * where the config names one (D49), check every link in what it would write (D47), write
+ * the pages, the files their asset hooks and producers built and the kit, and copy the
+ * passthrough files.
  * Any error diagnostic, at any step, stops the build before it writes a file, since
  * every page is rendered, every output file checked against every other, and every link
  * checked before the first is written; warnings are reported and the build goes on. A
@@ -145,11 +153,11 @@ export async function build(
   const { result, rendered } = await renderSite(config, options, true)
   if (rendered === undefined) return result
   try {
-    const { outputs, assets, produced } = rendered
-    const built = [...assets, ...produced]
+    const { outputs, assets, produced, preview } = rendered
+    const built = [...assets, ...produced, ...preview]
     await write(config.input, config.output, outputs, built, result.copied)
   } catch (error) {
-    const stopped = { pages: [], assets: [], produced: [], copied: [] }
+    const stopped = { pages: [], assets: [], produced: [], preview: [], copied: [] }
     return { ...result, ...stopped, failure: error as WriteError }
   }
   return result
@@ -180,6 +188,7 @@ interface Rendered {
   outputs: Output[]
   assets: Output[]
   produced: Output[]
+  preview: Output[]
 }
 
 /**
@@ -194,6 +203,7 @@ async function renderSite(
 ): Promise<{ result: CheckResult; rendered?: Rendered }> {
   // A config may be written in code rather than loaded, so its plugins are checked here.
   validatePlugins(config.plugins)
+  if (config.preview !== undefined) validatePreviews(config.plugins)
   const site = await discover(config)
   const diagnostics = [...site.diagnostics]
   const texts = new Map<string, string>()
@@ -207,7 +217,15 @@ async function renderSite(
     site.entries.filter((entry) => entry.kind === 'document').map((entry) => entry.path)
   )
   const failed = {
-    result: { pages: [], assets: [], produced: [], copied: [], diagnostics, texts },
+    result: {
+      pages: [],
+      assets: [],
+      produced: [],
+      preview: [],
+      copied: [],
+      diagnostics,
+      texts,
+    },
   }
   if (hasError(diagnostics)) return failed
   const built = await provided(config, { writes, env: options.env })
@@ -256,6 +274,21 @@ async function renderSite(
     for (const page of planned(core)) renderer.render(page)
     if (hasError(diagnostics)) return failed
     const { outputs, produced } = renderer
+    const preview: Output[] = []
+    if (config.preview !== undefined) {
+      const kit = await previewKit({
+        directory: config.preview,
+        config,
+        program,
+        data: loaded.data,
+        version: core.version,
+        generator,
+        assets: built.manifest,
+      })
+      diagnostics.push(...kit.diagnostics)
+      preview.push(...claimedKit(files, kit.files, config.file, diagnostics))
+      if (hasError(diagnostics)) return failed
+    }
     // Last, over every byte the build would write: the links in it (D47).
     diagnostics.push(
       ...checkLinks({
@@ -273,11 +306,12 @@ async function renderSite(
       pages: renderer.outputs.map((output) => output.file),
       assets: assets.map((output) => output.file),
       produced: renderer.produced.map((output) => output.file),
+      preview: preview.map((output) => output.file),
       copied: passthrough,
       diagnostics,
       texts,
     }
-    return { result, rendered: { outputs, assets, produced } }
+    return { result, rendered: { outputs, assets, produced, preview } }
   } catch (error) {
     threw = true
     throw released(core, error)
@@ -347,6 +381,30 @@ function claimed(
       continue
     }
     outputs.push({ file, url, bytes })
+  }
+  return outputs
+}
+
+/**
+ * The preview kit's files, each claimed in `files`, or reported in `diagnostics` at the
+ * start of `config`, the config file, where another file stands in its way.
+ */
+function claimedKit(
+  files: OutputFiles,
+  kit: KitFile[],
+  config: string,
+  diagnostics: Diagnostic[]
+): Output[] {
+  const outputs: Output[] = []
+  for (const { url, bytes } of kit) {
+    const file = outputFile(url)
+    assert(file !== undefined, 'the config names a directory the output can hold')
+    const collision = files.claim(file, { path: config })
+    if (collision === undefined) outputs.push({ file, url, bytes })
+    else {
+      const lead = `the preview kit has a file at \`${url}\``
+      diagnostics.push(collided(config, FILE_START, file, collision, lead))
+    }
   }
   return outputs
 }

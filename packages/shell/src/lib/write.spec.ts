@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { FILE_START } from './program.ts'
+import { FILE_START } from './diagnostics.ts'
 import { OutputFiles, outputFile, write } from './write.ts'
 import { tree } from '../mocks/sites.ts'
 import { tempDir } from '../mocks/temp-dir.ts'

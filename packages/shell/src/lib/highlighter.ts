@@ -1,7 +1,9 @@
-import type { HLJSApi, Language } from 'highlight.js'
+import type { HLJSApi } from 'highlight.js'
 import { createRequire } from 'node:module'
 
+import { moduleUrl } from './module-url.ts'
 import { takesOnly, type Plugin } from './plugins.ts'
+import { codeHandler, languagesOf } from './preview/code.ts'
 
 /** How a site narrows what {@link highlighter} claims. */
 export interface HighlighterOptions {
@@ -48,13 +50,8 @@ export function highlighter(options: HighlighterOptions = {}): Plugin {
   // from the shell loads, so that only a site listing this plugin loads highlight.js;
   // and required, since the keys it claims are known when the config loads.
   const hljs = createRequire(import.meta.url)('highlight.js') as HLJSApi
-  const languages = new Set(
-    hljs
-      .listLanguages()
-      .flatMap((name) => [name, ...((hljs.getLanguage(name) as Language).aliases ?? [])])
-  )
-  const exclude = new Set(excluded)
-  for (const key of exclude) {
+  const languages = languagesOf(hljs)
+  for (const key of excluded) {
     if (!languages.has(key)) {
       throw new TypeError(
         `\`highlighter()\` cannot exclude \`${key}\`, which is no language or ` +
@@ -64,23 +61,10 @@ export function highlighter(options: HighlighterOptions = {}): Plugin {
   }
   return {
     name: 'highlighter',
-    marks: [
-      {
-        name: 'code',
-        keys: [...languages].filter((key) => !exclude.has(key)),
-        payload: 'Code',
-        keyedBy: 'language',
-        produce: ({ marks }) =>
-          marks.map(({ key, payload }) => {
-            const { code } = payload as { code: string }
-            // A producer listing keys is given only the marks carrying one of them.
-            const { value } = hljs.highlight(code, {
-              language: key as string,
-              ignoreIllegals: true,
-            })
-            return `<pre><code class="hljs">${value}</code></pre>`
-          }),
-      },
-    ],
+    marks: [codeHandler(hljs, excluded)],
+    preview: {
+      module: moduleUrl('./preview/highlighter', import.meta.url),
+      data: () => [...excluded],
+    },
   }
 }

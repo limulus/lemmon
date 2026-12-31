@@ -5,24 +5,16 @@ import type {
   FromBinding,
   HostDecl,
   SourceFileInput,
-  Span,
 } from '@limulus/lemmon-core'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import picomatch from 'picomatch'
 
 import { hasError } from './diagnostics.ts'
-import { findFrontMatter, opensFrontMatter, type Page } from './front-matter.ts'
+import { BINDINGS_FILE, collecting, typedAs, type CompiledPage } from './pages.ts'
 import { claimsOf, type Plugin } from './plugins.ts'
 import type { Site } from './site.ts'
-
-/**
- * The file whose top-level bindings are `site` (D30, D36): every collection, data file
- * and environment value a site loads is declared there, relative to the input.
- */
-export const BINDINGS_FILE = 'site.lem'
 
 /**
  * The environment the standard shell declares (D30): `site` the bindings of
@@ -91,19 +83,6 @@ export class SiteError extends Error {
   }
 }
 
-/** A page as it was compiled: the record it is, and the glob that holds it. */
-export interface CompiledPage {
-  page: Page
-  /**
-   * The record the page was compiled as: the one its own `type:` named, else the one
-   * the glob that holds it collects. Every page has one, since the shell refuses a page
-   * with neither (D48).
-   */
-  record: string
-  /** The `from` binding whose glob holds the page, if one does. */
-  binding?: string
-}
-
 /** A site's program, compiled and resident in the core it was compiled in. */
 export interface Program {
   /** Every `from` binding the program declares, as the core reported them. */
@@ -116,6 +95,11 @@ export interface Program {
    * code block is markdown and documents compile only there.
    */
   payloads: Map<string, CodePayload>
+  /**
+   * What each compile call was given, {@link AMBIENT_FILE} first among the templates, for
+   * a preview to compile again (D49).
+   */
+  inputs: { templates: SourceFileInput[]; pages: SourceFileInput[] }
 }
 
 /** What compiling a site found: its program, unless an error stopped it, and why. */
@@ -169,141 +153,37 @@ export async function compileSite(
         'without front matter here, and an empty one declares none'
     )
   }
-  const ambient = { path: AMBIENT_FILE, text: await readFile(AMBIENT_FILE, 'utf8') }
+  const ambient: SourceFileInput = {
+    path: AMBIENT_FILE,
+    text: await readFile(AMBIENT_FILE, 'utf8'),
+  }
   texts.set(ambient.path, ambient.text)
-  const first = core.compile([ambient, ...templates], hostFor(site.config.plugins, assets))
+  templates.unshift(ambient)
+  const first = core.compile(templates, hostFor(site.config.plugins, assets))
   if (hasError(first.diagnostics)) return { diagnostics: first.diagnostics }
   // A page template compiles again in the second call, as its record, and reports its
   // warnings there; its first, recordless compile would report them twice.
   const diagnostics = first.diagnostics.filter((d) => !pageTemplates.has(d.path))
-  const globs = first.sources
-    .filter((source) => source.collects !== undefined)
-    .map((source) => ({
-      source,
-      // The walk matches passthrough globs case-insensitively, as Eleventy does, and a
-      // case-insensitive file system cannot tell `Posts/` from `posts/`: a collection
-      // glob matches the same way, or one spelling of a directory would collect and
-      // the other be refused as untyped.
-      matches: picomatch(source.literal, { dot: true, nocase: true }),
-    }))
+  const globs = collecting(first.sources)
   const pages = new Map<string, CompiledPage>()
   const files: SourceFileInput[] = []
   for (const entry of site.entries) {
     if (entry.kind !== 'document' && entry.kind !== 'template') continue
     const page = site.pages.get(entry.path)
     if (page === undefined) continue
-    const holders = globs.filter(({ matches }) => matches(entry.path))
-    if (holders.length > 1) {
-      diagnostics.push(
-        heldTwice(
-          entry.path,
-          page,
-          holders.map(({ source }) => source)
-        )
-      )
+    const typed = typedAs(entry, page, globs)
+    if ('refused' in typed) {
+      diagnostics.push(typed.refused)
       continue
     }
-    const binding = holders.at(0)?.source
-    const record = page.record?.name ?? binding?.collects
-    if (record === undefined) {
-      // A document whose front matter never closes reads as having none, and the core
-      // refuses it in its own words once it has the text; refused here as untyped, it
-      // would be told to add the `type:` it may already have.
-      if (opensFrontMatter(entry.text) && findFrontMatter(entry.text) === undefined) {
-        files.push({ path: entry.path, text: entry.text })
-      } else {
-        diagnostics.push(untyped(entry.path, entry.kind, page))
-      }
-      continue
-    }
-    pages.set(entry.path, { page, record, binding: binding?.name })
-    const file: SourceFileInput = { path: entry.path, text: entry.text, record }
-    if (page.record !== undefined) {
-      const { start, end } = page.record.span
-      file.recordSpan = { start, end }
-    }
-    files.push(file)
+    if (typed.page !== undefined) pages.set(entry.path, typed.page)
+    files.push(typed.file)
   }
   if (hasError(diagnostics)) return { diagnostics }
   const second = core.compile(files)
   diagnostics.push(...second.diagnostics)
   if (hasError(diagnostics)) return { diagnostics }
   const payloads = new Map(second.payloads.map((payload) => [payload.id, payload]))
-  return { program: { sources: first.sources, pages, payloads }, diagnostics }
-}
-
-/**
- * A page two collecting globs match. The core loads a page once, since one path is one
- * render, so the shell refuses it at the page — at its `type:` where it has one, else
- * at its front matter — with a label at each binding.
- */
-function heldTwice(path: string, page: Page, holders: FromBinding[]): Diagnostic {
-  const names = LIST.format(holders.map((source) => `\`${source.name}\``))
-  return {
-    path,
-    span: page.record?.span ?? pageSpan(page),
-    severity: 'error',
-    message:
-      `the globs of ${names} each match this page, ` +
-      'and a page belongs to one collection',
-    labels: holders.map((source) => ({
-      path: source.path,
-      span: source.span,
-      message: `\`${source.literal}\` matches it`,
-    })),
-  }
-}
-
-/** How a message lists names: `a and b`, `a, b, and c`. */
-export const LIST = new Intl.ListFormat('en', { type: 'conjunction' })
-
-/**
- * The refusal of a page no `type:` and no glob types (D48): it has no schema to check
- * its front matter and no layout to render it through, so the second call never has it.
- * One with a `for:` key is refused at the key instead, in D43's words, since a
- * generator with no type has none to make its pages of — and a document is no generator
- * at all, said in the core's words for a document it is given with the key, as the
- * mistake is the same whether or not the page has a type. A generator with a record
- * goes to the core, which checks the key at load and refuses one a glob holds.
- */
-function untyped(path: string, kind: 'document' | 'template', page: Page): Diagnostic {
-  if (page.for !== undefined) {
-    return {
-      path,
-      span: page.for.spans[''],
-      severity: 'error',
-      message:
-        kind === 'document'
-          ? 'a document is one page, of its own prose, so it takes no `for:` key: a ' +
-            'generator is a page template'
-          : '`for:` makes this page a generator, and a generator names the type of its ' +
-            'pages with `type:`',
-      labels: [],
-    }
-  }
-  return {
-    path,
-    span: pageSpan(page),
-    severity: 'error',
-    message:
-      `no glob in \`${BINDINGS_FILE}\` collects this page, and it names no \`type:\`, so ` +
-      'nothing checks its front matter or gives it a layout: give it a `type:`, or add a ' +
-      `glob to \`${BINDINGS_FILE}\` that collects it`,
-    labels: [],
-  }
-}
-
-/**
- * Where a diagnostic about a page as a whole points: its front matter, or the start of
- * the file where it has none.
- */
-export function pageSpan(page: Page): Span {
-  return page.loaded.spans[''] ?? FILE_START
-}
-
-/** The start of a file, as an empty span: where a file with nothing to point at is placed. */
-export const FILE_START: Span = {
-  start: 0,
-  end: 0,
-  range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+  const inputs = { templates, pages: files }
+  return { program: { sources: first.sources, pages, payloads, inputs }, diagnostics }
 }

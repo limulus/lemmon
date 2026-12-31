@@ -2,8 +2,8 @@ import type { Fragment, Mark } from '@limulus/lemmon-core'
 import { describe, expect, it } from 'vitest'
 
 import { bundler } from './bundler.ts'
+import { FILE_START } from './diagnostics.ts'
 import { claimsOf, validatePlugins, type ProducerContext } from './plugins.ts'
-import { FILE_START } from './program.ts'
 
 /**
  * What the bundler's producer for `name` makes of a page holding `marks` marks of that

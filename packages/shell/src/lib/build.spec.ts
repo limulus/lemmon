@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest'
 
 import { build, check, type BuildResult } from './build.ts'
 import { bundler } from './bundler.ts'
+import { FILE_START as START } from './diagnostics.ts'
 import type { Plugin, PluginHandler } from './plugins.ts'
-import { AMBIENT_FILE, FILE_START as START, SiteError } from './program.ts'
+import { AMBIENT_FILE, SiteError } from './program.ts'
 import { WriteError } from './write.ts'
 import {
   appender,
@@ -90,6 +91,7 @@ describe('build()', () => {
         ],
         assets: [],
         produced: [],
+        preview: [],
         copied: ['assets/site.css'],
         diagnostics: [],
         texts: expect.any(Map) as Map<string, string>,

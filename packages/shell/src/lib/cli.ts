@@ -212,11 +212,12 @@ async function reported<R extends CheckResult>(
  * files and 1 produced file` — saying nothing of a kind of file the plugins built none
  * of.
  */
-function files({ pages, assets, produced }: CheckResult): string {
+function files({ pages, assets, produced, preview }: CheckResult): string {
   const counts = [
     plural(pages.length, 'page'),
     ...(assets.length === 0 ? [] : [plural(assets.length, 'asset file')]),
     ...(produced.length === 0 ? [] : [plural(produced.length, 'produced file')]),
+    ...(preview.length === 0 ? [] : [plural(preview.length, 'preview file')]),
   ]
   const last = counts.pop()!
   return counts.length === 0 ? last : `${counts.join(', ')} and ${last}`

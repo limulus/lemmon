@@ -8,6 +8,7 @@
 
 import { parseFragment } from 'parse5'
 
+import { cssUrl } from './css-links.ts'
 import { attributeLinks, type AttributeLink, type AttributeUrl } from './link-scan.ts'
 import { elements, stripped } from './links.ts'
 
@@ -141,10 +142,7 @@ const OTHER = 'http://other.invalid'
 function written(url: string, { token, refresh }: AttributeUrl): string {
   if (refresh) return url.replaceAll("'", '%27').replaceAll('"', '%22')
   if (token === undefined) return url
-  const string = url
-    .replace(/['\\]/g, '\\$&')
-    .replace(/[\n\f\r]/g, (newline) => `\\${newline.charCodeAt(0).toString(16)} `)
-  return token === 'url' ? `url('${string}')` : `'${string}'`
+  return cssUrl(url, token)
 }
 
 /**

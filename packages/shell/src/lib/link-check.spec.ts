@@ -1,9 +1,9 @@
 import type { Diagnostic, Span } from '@limulus/lemmon-core'
 import { describe, expect, it } from 'vitest'
 
+import { FILE_START } from './diagnostics.ts'
 import { checkLinks, type LinkCheck } from './link-check.ts'
 import type { Generated } from './plugins.ts'
-import { FILE_START } from './program.ts'
 import { OutputFiles, outputFile, type Output, type Writer } from './write.ts'
 import { at } from '../mocks/spans.ts'
 

@@ -128,6 +128,11 @@ const { html } = resolveMarks(core.render({ path: 'post.md' }), [
 A mark no handler answers keeps the default content the core wrote, here
 `<pre><code class="language-sh">`, and `resolveMarks` lists it in `unclaimed`.
 
+## In a browser
+
+A browser gets the package without `loadCore`, which reads the file system: hand
+`instantiate` the glue, the `.wasm` and the version they are.
+
 ## Documentation
 
 - [The WASM API][api] in the architecture doc: every call and what crosses it, in full

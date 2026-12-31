@@ -256,7 +256,8 @@ not a break:
    decorators in plugin order, over the page as the core returned it; a code block's
    handlers given the payload `compile` reported, kept by id (D42). The handlers are
    the plugins' (§Shell plugin API), the shell's `bundler()` and `highlighter()` among
-   them where the site lists them.
+   them where the site lists them. Then, where the config names a `preview` directory,
+   the preview kit is made of what steps 3 and 4 were given (D49).
 8. **Check** (shell) — every link in the HTML, CSS and XML the build would write, and
    every url the asset hooks mapped, against the files it writes, fragments included
    (D47).
@@ -589,6 +590,7 @@ interface Plugin {
   markdown?: MarkdownRenderer // reserved override (D08)
   transformOutput?(file, ctx): OutputFile
   marks?: PluginHandler[] // producers and decorators (D42), below
+  preview?: PreviewHalf // what stands for its transform and marks in a preview (D49)
   emit?(ctx): Promise<OutputFile[]>
   commands?: Command[] // e.g. `lem photos add`
   watch?(ctx): AsyncIterable<Change>

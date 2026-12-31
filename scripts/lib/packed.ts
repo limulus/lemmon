@@ -96,14 +96,20 @@ export function builtPageFaults(html: string, version: string): string[] {
 
 /**
  * The site the check builds with the installed packages: a config importing a plugin
- * from the shell, as a site's does, a page type whose layout prints the generator, and
+ * from the shell, as a site's does, and naming a preview directory, whose engine is bundled
+ * from the installed files, a page type whose layout prints the generator, and
  * one document with a code block for that plugin.
  */
 export const SITE: Readonly<Record<string, string>> = {
   'package.json': '{ "private": true, "type": "module" }\n',
   'lemmon.config.ts': `import { highlighter } from '@limulus/lemmon-shell'
 
-export default { input: 'www', output: 'out', plugins: [highlighter()] }
+export default {
+  input: 'www',
+  output: 'out',
+  preview: '/preview/',
+  plugins: [highlighter()],
+}
 `,
   'www/site.lem': `<lem-type Note extends Page>
   layout: (Note, html): html = note

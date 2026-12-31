@@ -9,10 +9,12 @@
 import type { Diagnostic, Label } from '@limulus/lemmon-core'
 import { Buffer } from 'node:buffer'
 
-import { cssLinks, htmlLinks, xmlLinks, type HtmlLinks, type Link } from './link-scan.ts'
+import { cssLinks } from './css-links.ts'
+import { FILE_START } from './diagnostics.ts'
+import { htmlLinks, xmlLinks, type HtmlLinks, type Link } from './link-scan.ts'
 import { stripped } from './links.ts'
+import { LIST } from './pages.ts'
 import { pageName } from './plugins.ts'
-import { FILE_START, LIST } from './program.ts'
 import {
   outputFile,
   type Found,

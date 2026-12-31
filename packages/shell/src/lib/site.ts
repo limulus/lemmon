@@ -2,9 +2,9 @@ import type { Diagnostic } from '@limulus/lemmon-core'
 import { dirname, relative, sep } from 'node:path'
 
 import type { LoadedConfig } from './config.ts'
+import { FILE_START } from './diagnostics.ts'
 import { readPage, type Page } from './front-matter.ts'
-import { FILE_START } from './program.ts'
-import { transformed } from './providers.ts'
+import { transformed } from './transform.ts'
 import { walk, type Entry, type MisnamedEntry } from './walk.ts'
 
 /** A site as discovery finds it, before anything is compiled. */

@@ -1,10 +1,11 @@
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
+import { FILE_START as START } from './diagnostics.ts'
 import { readPage } from './front-matter.ts'
 import type { AssetsContext, DocumentSource, Plugin } from './plugins.ts'
-import { FILE_START as START } from './program.ts'
-import { provided, transformed } from './providers.ts'
+import { provided } from './providers.ts'
+import { transformed } from './transform.ts'
 import { appender, appending, copy, shipping } from '../mocks/plugins.ts'
 import { configOf } from '../mocks/sites.ts'
 import { at } from '../mocks/spans.ts'

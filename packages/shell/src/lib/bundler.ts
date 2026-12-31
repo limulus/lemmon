@@ -1,12 +1,8 @@
 import { createHash } from 'node:crypto'
 
+import { moduleUrl } from './module-url.ts'
 import type { Plugin, PluginHandler } from './plugins.ts'
-
-/**
- * The url path the `styles` bundles are written under: inside `/assets/immutable/`,
- * which a CDN may cache forever, since a bundle's name changes whenever its bytes do.
- */
-const BUNDLES = '/assets/immutable/bundle/'
+import { BUNDLES, head, scripts } from './preview/bundler.ts'
 
 /**
  * The shell's default plugin (D42), listed in a site's config as `plugins: [bundler()]`:
@@ -25,9 +21,15 @@ const BUNDLES = '/assets/immutable/bundle/'
  *   `lem-script` tags collected, joined by newlines.
  * - `head`: every `head` mark becomes what the page's `lem-head` blocks collected, joined
  *   by newlines.
+ *
+ * In a preview (D49) it answers the same, but for `styles`, which it writes in the page.
  */
 export function bundler(): Plugin {
-  return { name: 'bundler', marks: [styles, scripts, head] }
+  return {
+    name: 'bundler',
+    marks: [styles, scripts, head],
+    preview: { module: moduleUrl('./preview/bundler', import.meta.url) },
+  }
 }
 
 const styles: PluginHandler = {
@@ -40,24 +42,5 @@ const styles: PluginHandler = {
     const url = `${BUNDLES}${name}.css`
     write(url, css)
     return marks.map(() => `<link rel="stylesheet" href="${url}">`)
-  },
-}
-
-const scripts: PluginHandler = {
-  name: 'scripts',
-  produce: ({ marks, fragments }) => {
-    // A fragment is the URL as `<lem.…>` prints one, escaped for an attribute already.
-    const html = fragments
-      .map((fragment) => `<script type="module" src="${fragment.text}"></script>`)
-      .join('\n')
-    return marks.map(() => html)
-  },
-}
-
-const head: PluginHandler = {
-  name: 'head',
-  produce: ({ marks, fragments }) => {
-    const html = fragments.map((fragment) => fragment.text).join('\n')
-    return marks.map(() => html)
   },
 }
