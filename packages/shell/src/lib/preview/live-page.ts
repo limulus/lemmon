@@ -69,6 +69,11 @@ export class LivePage {
     document.write = (...html: string[]) => {
       const script = document.currentScript
       if (script === null) return
+      // For a script from a file, which runs once an update is over.
+      if (this.#written.size === 0)
+        queueMicrotask(() => {
+          this.#placeWritten()
+        })
       this.#written.set(script, (this.#written.get(script) ?? '') + html.join(''))
     }
     document.writeln = (...html: string[]) => {
@@ -111,17 +116,21 @@ export class LivePage {
       live.replaceChildren(...after.map((node) => this.#made(node)))
       return
     }
-    // What comes is placed before what goes, so that `at` is in the page to place it by.
-    let at = 0
+    // The last of the children so far that is in the page, which the next to come follows.
+    let last: ChildNode | undefined
     after.forEach((to, i) => {
       const from = pairs.get(i)
       if (from === undefined) {
-        const before = nodes.slice(at).find((node) => node !== undefined)
-        live.insertBefore(this.#made(to), before ?? null)
+        const made = this.#made(to)
+        const placed = made.lastChild!
+        live.insertBefore(made, last ? last.nextSibling : (nodes[0] ?? live.firstChild))
+        // A script may have moved it, or taken itself away.
+        if (placed.parentNode === live) last = placed
         return
       }
-      if (!untouched.has(from)) this.#replace(nodes[from]!, before[from], to)
-      at = from + 1
+      const node = nodes[from]
+      if (node === undefined) return
+      last = untouched.has(from) ? node : this.#replace(node, before[from], to)
     })
     const kept = new Set(pairs.values())
     nodes.forEach((node, i) => {
@@ -133,14 +142,20 @@ export class LivePage {
    * Makes of `node`, which was `shown`, what `to` is, a node of the same name: in place
    * where that is safe.
    */
-  #replace(node: ChildNode, shown: ChildNode, to: ChildNode): void {
-    if (!isElement(to)) node.nodeValue = to.nodeValue
-    else if (RUNS.test(to.localName)) node.replaceWith(this.#made(to))
-    else this.#patch(node as Element, shown as Element, to)
+  #replace(node: ChildNode, shown: ChildNode, to: ChildNode): ChildNode {
+    if (isElement(to) && RUNS.test(to.localName)) {
+      const made = this.#made(to)
+      const placed = made.lastChild!
+      node.replaceWith(made)
+      return placed
+    }
+    if (isElement(to)) this.#patch(node as Element, shown as Element, to)
+    else node.nodeValue = to.nodeValue
+    return node
   }
 
   /** `node` as the page's own, ready to be placed. */
-  #made(node: ChildNode): Node {
+  #made(node: ChildNode): DocumentFragment {
     const fragment = this.#document.createDocumentFragment()
     fragment.append(this.#document.importNode(node, true))
     return this.#ready(fragment)
@@ -189,7 +204,10 @@ export class LivePage {
     for (const element of children) {
       const { position, display } = this.#window.getComputedStyle(element)
       if (/absolute|fixed|sticky/.test(position)) continue
-      const { top, bottom } = element.getBoundingClientRect()
+      const box = element.getBoundingClientRect()
+      // What it holds may run past its own box, where that has a height set, or floats.
+      const { top } = box
+      const bottom = Math.max(box.bottom, top + element.scrollHeight)
       const boxless = display === 'contents'
       if (!boxless && bottom <= 0) continue
       if (!boxless && top >= 0) return crossing.length > 0 ? crossing : [{ element, top }]
@@ -247,12 +265,19 @@ const KEYS: readonly ((node: ChildNode) => string)[] = [
 
 /**
  * The child of `live` that each of `shown`, its children before any script ran, stands as,
- * past any a script added; or `undefined` for one a script took away.
+ * past any a script added; or `undefined` for one a script took away, and for one of the same
+ * name that it changed, since there is no telling which of them that is.
  */
 function standing(live: Element, shown: readonly ChildNode[]): (ChildNode | undefined)[] {
   const children = [...live.childNodes]
   const pairs = paired(children, shown)
-  return shown.map((_, i) => children[pairs.get(i) ?? -1])
+  const found = shown.map((_, i) => children[pairs.get(i) ?? -1])
+  const taken = new Set(shown.filter((_, i) => !pairs.has(i)).map((node) => node.nodeName))
+  return found.map((node, i) => {
+    const sure =
+      !taken.has(shown[i].nodeName) || (node && markup(node) === markup(shown[i]))
+    return sure ? node : undefined
+  })
 }
 
 /**

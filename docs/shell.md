@@ -651,11 +651,13 @@ live.update(next) // each later render
 `update` compares the two renders with each other, and changes in the page only what they
 differ in, so whatever a script made of the rest stands. A custom element, script or
 video that differs is replaced whole, and so starts again; anything else is changed in
-place. What is at the top of the window stays there, though what is above it grew. What a script it adds writes with `document.write` goes after that script, as in a
-page being loaded, and the scripts it adds from files run in the order written, though an
-inline one runs before a file above it has come. A `<noscript>` is left empty, and a shadow
-root declared in markup is not made. Call it once the page has loaded, and where it throws, load the
-page again.
+place. What is at the top of the window stays there, though what is above it grew,
+unless the text is inside an element placed absolutely, or stands beside a column that
+reaches as far down. What a script it adds writes with `document.write` goes after that
+script, as in a page being loaded, and the scripts it adds from files run in the order
+written, though an inline one runs before a file above it has come. A `<noscript>` is left
+empty, and a shadow root declared in markup is not made. Call it once the page has
+loaded, and where it throws, load the page again.
 
 ### A plugin's preview half
 

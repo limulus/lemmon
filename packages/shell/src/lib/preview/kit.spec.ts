@@ -190,6 +190,13 @@ describe('the preview kit', () => {
       lacks('a producer of `sprite` marks')
     )
     const assets = signer().assets
+
+    // The engine copies what the factory makes, and a copy has none of a class's methods.
+    const transforms = 'class { transformDocument({ body }) { return body } }'
+    const instance = { module: made(`export default () => new (${transforms})()`) }
+    expect(await why({ ...halved(instance), marks: [] })).toEqual(
+      lacks('a `transformDocument`')
+    )
     expect(await why({ name: 'files', assets })).toEqual([])
 
     // A decorator of the languages another plugin's producer keys, and one that lacks one.
@@ -204,6 +211,19 @@ describe('the preview kit', () => {
     expect(await why({ ...plugin(['js', 'css']), preview: js })).toEqual(
       lacks('a decorator of `code` marks for `css`')
     )
+
+    // One with no half is to blame before the halves that lean on it.
+    const keyed: Plugin = {
+      name: 'keyed',
+      assets,
+      marks: [{ name: 'code', payload: 'Code', keyedBy: 'language', produce: () => [] }],
+    }
+    const { result } = await builtPreview({}, [
+      bundler(),
+      keyed,
+      { ...plugin(['js']), assets: undefined, preview: js },
+    ])
+    expect(result.diagnostics.at(-1)!.message).toMatch(/^the `keyed` plugin has a producer/)
   })
 
   it('should refuse halves that answer one mark twice', async () => {

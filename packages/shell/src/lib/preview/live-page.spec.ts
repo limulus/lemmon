@@ -244,6 +244,48 @@ describe('LivePage', () => {
     )
   })
 
+  it('should place what comes above a part a script wrapped there, and not below it', () => {
+    const code = (first: string, before: string) =>
+      page(
+        `<main>${first}<pre>c</pre><p>two</p></main><div>${before}<pre>d</pre><hr></div>`
+      )
+    const { document, $, live } = loaded(code('<p>one</p>', ''))
+    for (const pre of document.querySelectorAll('pre')) {
+      const wrapper = document.createElement('figure')
+      pre.replaceWith(wrapper)
+      wrapper.append(pre)
+    }
+
+    live.update(code('<p>one</p><p>new</p>', '<p>first</p>'))
+    expect($('main').innerHTML).toBe(
+      '<p>one</p><p>new</p><figure><pre>c</pre></figure><p>two</p>'
+    )
+    expect($('div').innerHTML).toBe('<p>first</p><figure><pre>d</pre></figure><hr>')
+  })
+
+  it('should rebuild where a script took one of a name and changed the others', () => {
+    const list = (c: string) => page(`<ul><li>a</li><li>b</li><li>${c}</li><li>d</li></ul>`)
+    const { document, $, live } = loaded(list('c'))
+    $('li:nth-child(2)').remove()
+    for (const item of document.querySelectorAll('li')) item.append(' *')
+
+    live.update(list('c2'))
+    expect($('ul').innerHTML).toBe('<li>a</li><li>b</li><li>c2</li><li>d</li>')
+  })
+
+  it('should place what a script from a file writes once it comes', async () => {
+    const { document, live } = loaded(page('<p>a</p>'))
+    live.update(page('<p>a</p><script type="x"></script><p>b</p>'))
+    // jsdom loads no file, so the script stands as the browser says one that runs does.
+    const script = document.scripts[0]
+    Object.defineProperty(document, 'currentScript', { value: script })
+    document.write('<b>gi')
+    document.write('st</b>')
+    await Promise.resolve()
+
+    expect(script.nextElementSibling!.outerHTML).toBe('<b>gist</b>')
+  })
+
   it('should place what comes last where a script took what was', () => {
     const own = '<script>document.currentScript.remove()</script>'
     const { $, live } = loaded(page(`<p>a</p>${own}`))
@@ -251,6 +293,8 @@ describe('LivePage', () => {
 
     live.update(page(`<p>a</p>${own}<hr>`))
     expect($('body').innerHTML).toBe('<p>a</p><hr>')
+    live.update(page(`<p>a</p>${own}<hr>${own}<b>b</b>`))
+    expect($('body').innerHTML).toBe('<p>a</p><hr><b>b</b>')
     expect($('p')).toBe(p)
   })
 
@@ -354,6 +398,16 @@ describe('LivePage', () => {
 
       live.update(gap('four'))
       expect(scrollBy.mock.calls).toEqual([[{ top: 2, behavior: 'instant' }]])
+    })
+
+    it('should look inside what ends above the top where what it holds does not', () => {
+      const { $, live, scrollBy } = scrolled(500)
+      const main = $('#main')
+      main.id = 'app'
+      Object.defineProperty(main, 'scrollHeight', { value: 999 })
+
+      live.update(article('four'))
+      expect(scrollBy.mock.calls).toEqual([[{ top: 4, behavior: 'instant' }]])
     })
 
     it('should follow it where something changes above it and below it at once', () => {

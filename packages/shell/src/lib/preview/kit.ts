@@ -25,6 +25,7 @@ import {
   encoder,
   threw,
   validatePlugins,
+  type Plugin,
   type PreviewFactory,
   type PreviewHalf,
   type PreviewHooks,
@@ -114,11 +115,26 @@ export async function previewKit(input: KitInput): Promise<Kit> {
   const halves: PreviewHalf[] = []
   const plugins: PreviewSite['plugins'] = []
   const made = new Map<string, PreviewHooks>()
-  for (const { name, preview } of config.plugins) {
-    if (preview === undefined) continue
+  const compare = (plugin: Plugin, half: PreviewHooks = {}) => {
+    const answered = answers(half)
+    const missing = answers(plugin).find((answer) => !answered.includes(answer))
+    if (missing === undefined) return
+    failed(
+      `the \`${plugin.name}\` plugin has ${missing}, and no \`preview\` half with one, so a ` +
+        'page would preview without it: give it one that runs in a browser, or leave the ' +
+        "config's `preview` out"
+    )
+  }
+  for (const plugin of config.plugins) {
+    const { name, preview } = plugin
+    if (preview === undefined) {
+      compare(plugin)
+      continue
+    }
     try {
       const data = published(preview.data?.() ?? null)
-      made.set(name, await loaded(preview.module, data))
+      // The copy the engine makes too, which leaves a class's methods behind.
+      made.set(name, { ...(await loaded(preview.module, data)) })
       halves.push(preview)
       plugins.push({ name, data })
     } catch (error) {
@@ -134,16 +150,7 @@ export async function previewKit(input: KitInput): Promise<Kit> {
     )
     return { files: [], diagnostics }
   }
-  for (const plugin of config.plugins) {
-    const answered = answers(made.get(plugin.name) ?? {})
-    const missing = answers(plugin).find((answer) => !answered.includes(answer))
-    if (missing === undefined) continue
-    failed(
-      `the \`${plugin.name}\` plugin has ${missing}, and no \`preview\` half with one, so a ` +
-        'page would preview without it: give it one that runs in a browser, or leave the ' +
-        "config's `preview` out"
-    )
-  }
+  for (const plugin of config.plugins) compare(plugin, made.get(plugin.name))
   if (hasError(diagnostics)) return { files: [], diagnostics }
   let engine: Uint8Array
   try {
