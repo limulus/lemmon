@@ -349,8 +349,7 @@ function plugins(file: string, value: unknown): Plugin[] {
 
 /**
  * `{preview}`, the kit's directory, or nothing where it is omitted: refused unless it is
- * the url of a directory, as a page's is, and every plugin has the half a preview runs.
- * Read after `plugins`, which it takes as checked.
+ * the url of a directory, as a page's is.
  */
 function preview(file: string, config: Record<string, unknown>): { preview?: string } {
   const { preview: value } = config

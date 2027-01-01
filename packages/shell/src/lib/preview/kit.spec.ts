@@ -10,8 +10,10 @@ import { configOf, project, tree } from '../../mocks/sites.ts'
 import { at } from '../../mocks/spans.ts'
 import { tempDir } from '../../mocks/temp-dir.ts'
 import { build, check } from '../build.ts'
+import { bundler } from '../bundler.ts'
 import { contentHash } from '../content-hash.ts'
 import { FILE_START } from '../diagnostics.ts'
+import { highlighter } from '../highlighter.ts'
 import type { Plugin } from '../plugins.ts'
 import { MANIFEST_URL } from './kit.ts'
 
@@ -157,11 +159,62 @@ describe('the preview kit', () => {
       `${failed}TypeError: its \`module\` has no function as its default export`
     )
     expect(await why({ module: half("export default () => ({ marks: 'none' })") })).toBe(
-      `${failed}TypeError: \`marks\` of the plugin \`signer\` must be a list of handlers`
+      "the plugins' `preview` halves do not go together: `marks` of the plugin `signer` " +
+        'must be a list of handlers'
     )
-    expect(await why({ module: half('export default () => ({})') })).toBe(
-      'the `signer` plugin has a `transformDocument` and a handler for `sprite` marks, ' +
-        'which its `preview` half does not, so a page would preview without it'
+  })
+
+  it('should refuse a half that leaves out what its plugin does for a page', async () => {
+    const made = (source: string) =>
+      pathToFileURL(join(tempDir({ 'half.mjs': source }), 'half.mjs'))
+    const why = async (plugin: Plugin) => {
+      const { result } = await builtPreview({}, [bundler(), highlighter(), plugin])
+      const errors = result.diagnostics.filter(({ severity }) => severity === 'error')
+      return errors.map(({ message }) => message)
+    }
+    const lacks = (what: string) => [
+      `the \`signer\` plugin has ${what}, and no \`preview\` half with one, so a page ` +
+        'would preview without it: give it one that runs in a browser, or leave the ' +
+        "config's `preview` out",
+    ]
+    const sprite = (role: string) => `{ name: 'sprite', ${role}: () => [] }`
+    const half = (marks: string) => ({
+      module: made(
+        `export default () => ({ transformDocument: (d) => d.body, marks: [${marks}] })`
+      ),
+    })
+
+    expect(await why(halved(undefined))).toEqual(lacks('a `transformDocument`'))
+    expect(await why(halved(half('')))).toEqual(lacks('a producer of `sprite` marks'))
+    expect(await why(halved(half(sprite('decorate'))))).toEqual(
+      lacks('a producer of `sprite` marks')
+    )
+    const assets = signer().assets
+    expect(await why({ name: 'files', assets })).toEqual([])
+
+    // A decorator of the languages another plugin's producer keys, and one that lacks one.
+    const code = { name: 'code', decorate: () => '' }
+    const plugin = (keys: string[]) => ({
+      name: 'signer',
+      assets,
+      marks: [{ ...code, keys }],
+    })
+    const js = half("{ name: 'code', keys: ['js'], decorate: () => '' }")
+    expect(await why({ ...plugin(['js']), preview: js })).toEqual([])
+    expect(await why({ ...plugin(['js', 'css']), preview: js })).toEqual(
+      lacks('a decorator of `code` marks for `css`')
+    )
+  })
+
+  it('should refuse halves that answer one mark twice', async () => {
+    const [error, ...rest] = await refused([
+      signer(),
+      { name: 'twin', preview: signer().preview },
+    ])
+
+    expect(rest).toEqual([])
+    expect(error.message).toMatch(
+      /^the plugins' `preview` halves do not go together: .*sprite/
     )
   })
 
@@ -202,18 +255,6 @@ describe('the preview kit', () => {
     expect(error.labels.map(({ path }) => path)).toEqual([
       expect.stringMatching(/lemmon\.config\.ts$/),
     ])
-  })
-
-  it('should refuse a plugin a preview would leave out, and no other', async () => {
-    const assets: Plugin = { name: 'files', assets: () => ({ files: { '/f.txt': '' } }) }
-    const [error, ...rest] = await refused([halved(undefined), assets])
-
-    expect(rest).toEqual([])
-    expect(error.message).toBe(
-      'the `signer` plugin has a `transformDocument` and no `preview`, the half of it a ' +
-        'preview runs in a browser, so a page would preview without it: give it one, or ' +
-        "leave the config's `preview` out"
-    )
   })
 
   it('should find a site in any directory, under the path its config gives', async () => {

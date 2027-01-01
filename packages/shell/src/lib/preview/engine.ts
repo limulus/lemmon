@@ -27,7 +27,7 @@ import {
   type Collecting,
   type CompiledPage,
 } from '../pages.ts'
-import { claimsOf, resolvePage, type Plugin, type PreviewFactory } from '../plugins.ts'
+import { resolvePage, type Plugin, type PreviewFactory } from '../plugins.ts'
 import { transformed } from '../transform.ts'
 
 /** What a build captured of its site: the kit's site file, as JSON. */
@@ -38,7 +38,7 @@ export interface PreviewSite {
   generator: string
   /** The input directory's path from the config's, which `inputPath` starts with. */
   inputDir: string
-  /** The host declaration without its mark claims, which are the {@link plugins}'. */
+  /** The host declaration the build compiled under. */
   host: HostDecl
   templates: SourceFileInput[]
   /** Every page, each document as the plugins' transforms left it. */
@@ -103,22 +103,19 @@ export class Preview {
   readonly #site: PreviewSite
   readonly #build: JsonValue
   readonly #globs: Collecting[]
+  /** The document the core holds as edited, if any. */
+  #edited?: string
 
   constructor(core: Core, plugins: readonly Plugin[], site: PreviewSite, now: Date) {
     this.#core = core
     this.#plugins = plugins
     this.#site = site
     this.#build = { time: now.toISOString(), generator: site.generator, bodies: {} }
-    const host = { ...site.host, marks: claimsOf(plugins) }
-    const first = core.compile(site.templates, host)
+    const first = core.compile(site.templates, site.host)
     this.#globs = collecting(first.sources)
     const second = core.compile(site.pages)
     const diagnostics = [...first.diagnostics, ...second.diagnostics]
-    const failure = diagnostics.find(({ severity }) => severity === 'error')
-    if (failure !== undefined) {
-      core.free()
-      throw new Error(`the site does not compile: ${failure.path}: ${failure.message}`)
-    }
+    assert(!hasError(diagnostics), 'the build compiled this site with this core')
   }
 
   /**
@@ -127,8 +124,9 @@ export class Preview {
    * built: a document the site has is replaced, and one it does not is added. Nothing is
    * kept of it: the next render starts from the built site again.
    *
-   * It throws for a path that is no document's, and where the core trapped, which leaves
-   * the whole module unable to run again: the page that loaded it has to be reloaded.
+   * It throws for a path that is no document's, and where the core fails, as on front
+   * matter nested deeper than it reads: a trap leaves the whole module unable to run
+   * again, so the page that loaded it has to be reloaded.
    */
   render(document: { path: string; text: string }): PreviewResult {
     const { path } = document
@@ -143,17 +141,26 @@ export class Preview {
     const typed = typedAs({ kind: 'document', path, text: body }, page, this.#globs)
     if ('refused' in typed) return { diagnostics: [...diagnostics, typed.refused] }
     const { url, html, diagnostics: found } = this.#rendered(typed)
-    // The core holds the edited document until another is compiled over it, and would read
-    // the next render's site through it: the site's own goes back, or nothing where it has
-    // none. A core that trapped threw above, and compiles nothing again.
-    const built = this.#site.pages.find((file) => file.path === path)
-    this.#core.compile([built ?? { path, text: '' }])
     return { url, html, diagnostics: [...diagnostics, ...found] }
+  }
+
+  /**
+   * Puts back the document an earlier render edited, unless it is the one at `path`, which
+   * is about to be compiled over. The core holds the edited one until then, and would read
+   * the rest of the site through it: the site's own goes back, or nothing where it has none.
+   */
+  #restore(path: string): void {
+    const edited = this.#edited
+    this.#edited = path
+    if (edited === undefined || edited === path) return
+    const built = this.#site.pages.find((file) => file.path === edited)
+    this.#core.compile([built ?? { path: edited, text: '' }])
   }
 
   /** Renders the document `file`, typed as `page`, in the site as it was built. */
   #rendered({ file, page }: { file: SourceFileInput; page?: CompiledPage }): PreviewResult {
     const { path } = file
+    this.#restore(path)
     const { diagnostics, payloads } = this.#core.compile([file])
     if (hasError(diagnostics)) return { diagnostics }
     assert(page !== undefined, 'the core refuses a page typed as nothing')

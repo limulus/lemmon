@@ -84,6 +84,23 @@ describe('LivePage', () => {
     expect($('p')).toBe(p)
   })
 
+  it('should set an attribute by a name only a parser takes, and in its namespace', () => {
+    const svg = (href: string) => page(`<p>a</p><svg><use ${href}></use></svg>`)
+    const { $, live } = loaded(svg(''))
+
+    live.update(svg('xlink:href="#i"').replace('<p>', '<p =x @click="y">'))
+    expect($('use').getAttributeNS('http://www.w3.org/1999/xlink', 'href')).toBe('#i')
+    expect($('p').outerHTML).toBe('<p =x="" @click="y">a</p>')
+  })
+
+  it('should leave a script’s value for an attribute no edit changed', () => {
+    const { $, live } = loaded(page('<p class="a">x</p>'))
+    $('p').className = 'a open'
+
+    live.update(page('<p class="a" lang="fr">x</p>'))
+    expect($('p').className).toBe('a open')
+  })
+
   it('should leave what a script made of a part that did not change', () => {
     const { document, $, live } = loaded(
       page('<nav></nav><x-map></x-map><p>a</p><x-demo><i>loading</i></x-demo>')
@@ -149,17 +166,15 @@ describe('LivePage', () => {
 
   it('should place what a new script writes after it, as the parser would', () => {
     const { window, document, live } = loaded(page('<p>a</p>'))
-    const own = document.write.bind(document)
     const inner = '<script>document.write("<i>two</i>")<\\/script>'
     const outer = `<script>document.write('<b>o'); document.writeln('ne</b>', '${inner}')</script>`
 
     live.update(page(`<div>${outer}<u>u</u></div><p>a</p>`))
+    live.update(page(`<div>${outer}<u>u</u></div><p>b</p>`))
     for (const script of document.querySelectorAll('script')) script.remove()
     expect(document.body.innerHTML).toBe(
-      '<div><b>one</b><i>two</i>\n<u>u</u></div><p>a</p>'
+      '<div><b>one</b><i>two</i>\n<u>u</u></div><p>b</p>'
     )
-    expect(Object.keys(document)).not.toContain('write')
-    expect(document.write.bind(document)).toEqual(expect.any(own.constructor))
 
     // A custom element that writes as it is placed is no script, so nowhere is said.
     class Writes extends window.HTMLElement {
@@ -172,16 +187,78 @@ describe('LivePage', () => {
     expect(document.body.innerHTML).toBe('<x-writes></x-writes>')
   })
 
-  it('should start a changed video again, and hold what a `<noscript>` says as text', () => {
+  it('should start what plays again where it changed', () => {
     const media = (n: number) =>
-      page(`<video><source src="/${n}"></video><noscript><img src="/${n}"></noscript>`)
-    const { document, $, live } = loaded(media(1))
+      page(`<video><source src="/${n}"></video><audio><source src="/${n}"></audio>`)
+    const { $, live } = loaded(media(1))
+    const played = [$('video'), $('audio')]
+
+    live.update(media(1))
+    expect([$('video'), $('audio')]).toEqual(played)
+    live.update(media(2))
+    expect($('video')).not.toBe(played[0])
+    expect($('audio')).not.toBe(played[1])
+    expect($('audio').innerHTML).toBe('<source src="/2">')
+  })
+
+  it('should see past a `<noscript>`, which shows nothing where scripts run', () => {
+    const with_ = (title: string, body: string) =>
+      page(body, `<noscript><img src="/p"></noscript><title>${title}</title>`)
+    const quoted = '<script>window.s = "<noscript>kept</noscript>"</script>'
+    const { window, document, $, live } = loaded(with_('A', '<video></video><p>a</p>'))
     const video = $('video')
 
-    live.update(media(2))
-    expect($('video')).not.toBe(video)
-    expect($('noscript').childElementCount).toBe(0)
-    expect(document.documentElement.outerHTML).toBe(media(2).replace('<!doctype html>', ''))
+    live.update(with_('B', `<video></video><p>b</p><noscript><img></noscript>${quoted}`))
+    expect(document.title).toBe('B')
+    expect($('video')).toBe(video)
+    expect($('body noscript').childNodes).toHaveLength(0)
+    expect((window as unknown as { s: string }).s).toBe('<noscript>kept</noscript>')
+  })
+
+  it('should keep the rest where a script took, moved, wrapped or named a part', () => {
+    const parts = (last: string, code = 'c') =>
+      page(
+        `<main><h2>T</h2><pre>${code}</pre><dialog></dialog><x-map></x-map><p>${last}</p></main>`
+      )
+    const { document, $, live } = loaded(parts('a'))
+    const map = $('x-map')
+    map.append('drawn')
+    $('h2').id = 't'
+    const wrapper = document.createElement('div')
+    $('pre').replaceWith(wrapper)
+    wrapper.innerHTML = '<pre>c</pre><button>Copy</button>'
+    document.body.append($('dialog'))
+
+    live.update(parts('b'))
+    live.update(parts('b</p><p>new'))
+    expect(document.body.innerHTML).toBe(
+      '<main><h2 id="t">T</h2><div><pre>c</pre><button>Copy</button></div>' +
+        '<x-map>drawn</x-map><p>b</p><p>new</p></main><dialog></dialog>'
+    )
+    expect($('x-map')).toBe(map)
+
+    // What the edit changes is what the script wrapped, so there is no telling where it is.
+    live.update(parts('b</p><p>new', 'd'))
+    expect($('main').innerHTML).toBe(
+      '<h2>T</h2><pre>d</pre><dialog></dialog><x-map></x-map><p>b</p><p>new</p>'
+    )
+  })
+
+  it('should place what comes last where a script took what was', () => {
+    const own = '<script>document.currentScript.remove()</script>'
+    const { $, live } = loaded(page(`<p>a</p>${own}`))
+    const p = $('p')
+
+    live.update(page(`<p>a</p>${own}<hr>`))
+    expect($('body').innerHTML).toBe('<p>a</p><hr>')
+    expect($('p')).toBe(p)
+  })
+
+  it('should run the scripts it adds in the order written, as the parser would', () => {
+    const { document, live } = loaded(page(''))
+
+    live.update(page('<script src="/a.js"></script><script async src="/b.js"></script>'))
+    expect([...document.scripts].map(({ async }) => async)).toEqual([false, true])
   })
 
   it('should change a stylesheet, and see into a template', () => {
@@ -218,8 +295,8 @@ describe('LivePage', () => {
      * 10 pixels below the top of the window, further by one for each character of the
      * paragraph out of sight above it.
      */
-    function scrolled(y: number) {
-      const of = loaded(article(''))
+    function scrolled(y: number, html = article('')) {
+      const of = loaded(html)
       const { window, $ } = of
       Object.defineProperty(window, 'scrollY', { value: y })
       const scrollBy = vi.fn()
@@ -228,6 +305,8 @@ describe('LivePage', () => {
         const pushed = $('#gone').textContent.length
         const boxes: Record<string, [number, number]> = {
           nav: [0, 40],
+          aside: [-300, 900],
+          contents: this.getAttribute('style') ? [0, 0] : [-300, 900],
           // Half of what is above `#top` is inside it.
           main: [pushed / 2 - 300, pushed + 900],
           top: [pushed + 10, pushed + 60],
@@ -246,6 +325,35 @@ describe('LivePage', () => {
       expect(scrollBy.mock.calls).toEqual([[{ top: 4, behavior: 'instant' }]])
       live.update(article('two!', '<p id="top">edited</p>'))
       expect(scrollBy).toHaveBeenCalledTimes(1)
+    })
+
+    it('should follow what moves with the text, past what stands beside or behind it', () => {
+      for (const [aside, main] of [
+        ['', ''],
+        ['position: absolute', ''],
+        ['', 'display: contents'],
+      ]) {
+        const beside = (above: string) =>
+          page(
+            `<p id="gone">${above}</p><aside id="aside" style="${aside}">${aside === '' ? '<b></b>' : ''}</aside><div style="display: contents"></div><section id="aside"><b></b></section>` +
+              `<main id="contents" style="${main}"><p id="above"></p><p id="top">t</p></main>`
+          )
+        const { live, scrollBy } = scrolled(500, beside(''))
+
+        live.update(beside('four'))
+        expect(scrollBy.mock.calls).toEqual([[{ top: 4, behavior: 'instant' }]])
+      }
+    })
+
+    it('should follow what crosses the top with nothing in it there, not what is below', () => {
+      const gap = (above: string) =>
+        page(
+          `<p id="gone">${above}</p><main id="main"><p id="above"></p></main><p id="in"></p>`
+        )
+      const { live, scrollBy } = scrolled(500, gap(''))
+
+      live.update(gap('four'))
+      expect(scrollBy.mock.calls).toEqual([[{ top: 2, behavior: 'instant' }]])
     })
 
     it('should follow it where something changes above it and below it at once', () => {

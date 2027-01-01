@@ -13,12 +13,15 @@ export class LivePage {
   readonly #window: Window & typeof globalThis
   /** The render the page shows, as parsed: what the page was before its scripts ran. */
   #shown: Document
+  /** What each script added since wrote with `document.write`. */
+  readonly #written = new Map<ChildNode, string>()
 
   constructor(document: Document, html: string) {
     assertWindow(document.defaultView)
     this.#document = document
     this.#window = document.defaultView
     this.#shown = this.#parsed(html)
+    this.#keepWritten(document)
   }
 
   /**
@@ -38,13 +41,12 @@ export class LivePage {
   update(html: string): void {
     const next = this.#parsed(html)
     const anchors = this.#anchors()
-    this.#writing(() => {
-      this.#patch(
-        this.#document.documentElement,
-        this.#shown.documentElement,
-        next.documentElement
-      )
-    })
+    this.#patch(
+      this.#document.documentElement,
+      this.#shown.documentElement,
+      next.documentElement
+    )
+    this.#placeWritten()
     this.#shown = next
     const anchor = anchors.find(({ element }) => element.isConnected)
     if (anchor === undefined) return
@@ -53,72 +55,78 @@ export class LivePage {
   }
 
   #parsed(html: string): Document {
-    return new this.#window.DOMParser().parseFromString(html, 'text/html')
+    return new this.#window.DOMParser().parseFromString(
+      html.replace(NOSCRIPT, emptied),
+      'text/html'
+    )
   }
 
   /**
-   * Runs `patch`, placing what each script it adds writes with `document.write` after that
-   * script, as the parser would: of a page that has loaded, a write erases all there is.
+   * Has `document.write` keep what a script writes for {@link #placeWritten}: of a page that
+   * has loaded, the browser's own erases all there is.
    */
-  #writing(patch: () => void): void {
-    const document = this.#document
-    const written = new Map<ChildNode, string>()
+  #keepWritten(document: Document): void {
     document.write = (...html: string[]) => {
       const script = document.currentScript
       if (script === null) return
-      written.set(script, (written.get(script) ?? '') + html.join(''))
+      this.#written.set(script, (this.#written.get(script) ?? '') + html.join(''))
     }
     document.writeln = (...html: string[]) => {
       document.write(...html, '\n')
     }
-    try {
-      patch()
-      // A script written here may write too, which adds it to those this goes through.
-      for (const [script, html] of written) {
-        script.after(this.#ready(document.createRange().createContextualFragment(html)))
-      }
-    } finally {
-      // What the document has of its own, over the prototype's.
-      Reflect.deleteProperty(document, 'write')
-      Reflect.deleteProperty(document, 'writeln')
+  }
+
+  /** Places what each script wrote after that script, as the parser would. */
+  #placeWritten(): void {
+    // A script written here may write too, which adds it to those this goes through.
+    for (const [script, html] of this.#written) {
+      script.after(this.#ready(this.#document.createRange().createContextualFragment(html)))
     }
+    this.#written.clear()
   }
 
   /** Makes of `live`, which was `shown` before any script ran, what `next` is. */
   #patch(live: Element, shown: Element, next: Element): void {
     for (const { name } of [...shown.attributes, ...next.attributes]) {
-      const value = next.getAttribute(name)
-      if (value === shown.getAttribute(name)) continue
-      if (value === null) live.removeAttribute(name)
-      else live.setAttribute(name, value)
+      const to = next.getAttributeNode(name)
+      if (to?.value === shown.getAttributeNode(name)?.value) continue
+      if (to === null) live.removeAttribute(name)
+      else live.setAttributeNode(this.#document.importNode(to))
     }
     const before = [...shown.childNodes]
     const after = [...next.childNodes]
     const nodes = standing(live, before)
-    if (nodes === undefined) {
-      // A script made this element's content its own, so no part of it can be told apart.
+    const pairs = paired(before, after)
+    const untouched = new Set<number>()
+    for (const [i, from] of pairs) {
+      if (markup(before[from]) === markup(after[i])) untouched.add(from)
+    }
+    const lost = before.filter((_, i) => nodes[i] === undefined && !untouched.has(i))
+    if (
+      lost.length > 0 ||
+      (nodes.length > 0 && nodes.every((node) => node === undefined))
+    ) {
+      // A script took away what is to change, or made this element's content its own.
       if (shown.innerHTML === next.innerHTML) return
       live.replaceChildren(...after.map((node) => this.#made(node)))
       return
     }
-    const pairs = paired(before, after)
     // What comes is placed before what goes, so that `at` is in the page to place it by.
     let at = 0
     after.forEach((to, i) => {
       const from = pairs.get(i)
       if (from === undefined) {
-        live.insertBefore(this.#made(to), (nodes[at] as ChildNode | undefined) ?? null)
+        const before = nodes.slice(at).find((node) => node !== undefined)
+        live.insertBefore(this.#made(to), before ?? null)
         return
       }
-      if (markup(before[from]) !== markup(to)) this.#replace(nodes[from], before[from], to)
+      if (!untouched.has(from)) this.#replace(nodes[from]!, before[from], to)
       at = from + 1
     })
     const kept = new Set(pairs.values())
-    nodes
-      .filter((_, i) => !kept.has(i))
-      .forEach((node) => {
-        node.remove()
-      })
+    nodes.forEach((node, i) => {
+      if (!kept.has(i)) node?.remove()
+    })
   }
 
   /**
@@ -144,9 +152,6 @@ export class LivePage {
    * as the text it is where they do.
    */
   #ready(fragment: DocumentFragment): DocumentFragment {
-    for (const element of fragment.querySelectorAll('noscript')) {
-      element.textContent = element.innerHTML
-    }
     for (const script of fragment.querySelectorAll('script')) {
       script.replaceWith(this.#script(script))
     }
@@ -155,40 +160,70 @@ export class LivePage {
 
   #script(from: Element): HTMLScriptElement {
     const script = this.#document.createElement('script')
-    for (const { name, value } of from.attributes) script.setAttribute(name, value)
+    // As nodes, since a parser takes names that `setAttribute` refuses, and gives an SVG
+    // element's their namespace.
+    for (const attribute of from.attributes) {
+      script.setAttributeNode(this.#document.importNode(attribute))
+    }
+    // A script made so is async unless told, and would run before those written above it.
+    script.async = from.hasAttribute('async')
     script.textContent = from.textContent
     return script
   }
 
   /**
    * What the window's top edge falls on, innermost first, each with where it stands: none
-   * where the page is scrolled to its top, which it stays at. What is fixed or sticks
-   * there says nothing of where the page is.
+   * where the page is scrolled to its top, which it stays at.
    */
-  #anchors(): { element: Element; top: number }[] {
-    if (this.#window.scrollY <= 0) return []
-    const anchors: { element: Element; top: number }[] = []
-    let children = this.#document.body.children
-    for (;;) {
-      const element = [...children].find(
-        (child) =>
-          child.getBoundingClientRect().bottom > 0 &&
-          !/fixed|sticky/.test(this.#window.getComputedStyle(child).position)
-      )
-      if (element === undefined) return anchors
-      const { top } = element.getBoundingClientRect()
-      anchors.unshift({ element, top })
-      if (top >= 0) return anchors
-      children = element.children
+  #anchors(): Anchor[] {
+    return this.#window.scrollY <= 0 ? [] : this.#edge(this.#document.body.children)
+  }
+
+  /**
+   * What of `children` the top edge falls on, or the first below it. What is out of the
+   * flow says nothing of where the page is, and what crosses the edge with all it holds
+   * above it, as the shorter of two columns does, says less than what stands beside it.
+   */
+  #edge(children: Iterable<Element>): Anchor[] {
+    let crossing: Anchor[] = []
+    for (const element of children) {
+      const { position, display } = this.#window.getComputedStyle(element)
+      if (/absolute|fixed|sticky/.test(position)) continue
+      const { top, bottom } = element.getBoundingClientRect()
+      const boxless = display === 'contents'
+      if (!boxless && bottom <= 0) continue
+      if (!boxless && top >= 0) return crossing.length > 0 ? crossing : [{ element, top }]
+      const inner = this.#edge(element.children)
+      if (boxless) {
+        if (inner.length > 0) return inner
+      } else if (inner.length > 0 || element.childElementCount === 0) {
+        return [...inner, { element, top }]
+      } else if (crossing.length === 0) crossing = [{ element, top }]
     }
+    return crossing
   }
 }
 
+/** An element, and how far below the top of the window it stands. */
+interface Anchor {
+  element: Element
+  top: number
+}
+
 /**
- * Elements that run, play, or that a script defines, and so are never changed in place, with
- * those whose children are not what they show.
+ * A `<noscript>` with what it holds, past any script. Emptied before a render is parsed,
+ * since it shows nothing where scripts run, and a parser that runs none ends the `<head>` at
+ * an image in one.
  */
-const RUNS = /^(?:script|video|audio|template|noscript)$|-/
+const NOSCRIPT = /<script\b[^]*?<\/script>|(<noscript\b[^>]*>)[^]*?(?=<\/noscript>)/gi
+
+const emptied = (all: string, noscript?: string): string => noscript ?? all
+
+/**
+ * Elements that run, play, or that a script defines, and so are never changed in place, and
+ * a template, whose children are not what it holds.
+ */
+const RUNS = /^(?:script|video|audio|template)$|-/
 
 function assertWindow(window: unknown): asserts window is Window & typeof globalThis {
   if (window === null) throw new TypeError('the document is open in no window')
@@ -200,28 +235,34 @@ const isElement = (node: Node): node is Element => node.nodeType === 1
 const markup = (node: ChildNode): string =>
   isElement(node) ? node.outerHTML : `${node.nodeName} ${node.nodeValue}`
 
-const named = (node: ChildNode): string =>
-  isElement(node) ? `${node.localName} ${node.id}` : node.nodeName
+/**
+ * What tells one child from another, the surest first: its markup, its name and id, and its
+ * name alone, since a script may give an element an id.
+ */
+const KEYS: readonly ((node: ChildNode) => string)[] = [
+  markup,
+  (node) => (isElement(node) ? `${node.localName} ${node.id}` : node.nodeName),
+  (node) => node.nodeName,
+]
 
 /**
  * The child of `live` that each of `shown`, its children before any script ran, stands as,
- * past any a script added; or `undefined` where one of them cannot be found.
+ * past any a script added; or `undefined` for one a script took away.
  */
-function standing(live: Element, shown: readonly ChildNode[]): ChildNode[] | undefined {
-  const pairs = paired([...live.childNodes], shown, [markup, named])
-  if (pairs.size < shown.length) return undefined
-  return shown.map((_, i) => live.childNodes[pairs.get(i)!])
+function standing(live: Element, shown: readonly ChildNode[]): (ChildNode | undefined)[] {
+  const children = [...live.childNodes]
+  const pairs = paired(children, shown)
+  return shown.map((_, i) => children[pairs.get(i) ?? -1])
 }
 
 /**
  * Which of `before` each of `after` is, by their indexes, both in order: as many as can be
- * of the same markup, and between those as many as can be of the same name, or whatever
- * else `keys` say in turn.
+ * by the first of `keys`, and between those as many as can be by the next.
  */
 function paired(
   before: readonly ChildNode[],
   after: readonly ChildNode[],
-  [key, ...keys]: ((node: ChildNode) => string)[] = [markup, (node) => node.nodeName]
+  [key, ...keys] = KEYS
 ): Map<number, number> {
   const pairs = new Map<number, number>()
   const common = longestCommon(before.map(key), after.map(key))

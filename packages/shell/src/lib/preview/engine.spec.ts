@@ -1,6 +1,6 @@
 import { stagingDirectory, type WasmBoundary } from '@limulus/lemmon-core'
 import { readFileSync } from 'node:fs'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import bundlerPreview from './bundler.ts'
 import { open, type Preview, type PreviewSite } from './engine.ts'
@@ -49,18 +49,14 @@ describe('open()', () => {
     preview.free()
   })
 
-  it('should reject a site that does not compile, naming why, and free its core', async () => {
+  it('should reject a site that is not of its core’s build', async () => {
     const site = await siteFile()
-    const free = vi.spyOn(glue.Core.prototype, 'free')
-    const bad = { path: 'x.lem', text: '<lem.nope>' }
-    const why = /^the site does not compile: x\.lem: .*nope/
+    const templates = [...site.templates, { path: 'x.lem', text: '<lem.nope>' }]
+    const options = { core, site: { ...site, templates } }
 
-    const templates = { ...site, templates: [...site.templates, bad] }
-    await expect(open(glue, FACTORIES, { core, site: templates })).rejects.toThrow(why)
-    const pages = { ...site, pages: [...site.pages, bad] }
-    await expect(open(glue, FACTORIES, { core, site: pages })).rejects.toThrow(why)
-    expect(free).toHaveBeenCalledTimes(2)
-    free.mockRestore()
+    await expect(open(glue, FACTORIES, options)).rejects.toThrow(
+      'the build compiled this site with this core'
+    )
   })
 })
 
@@ -136,6 +132,30 @@ describe('Preview', () => {
         })
       }
       expect(preview.render(b)).toEqual(before)
+      preview.free()
+    })
+
+    it('should keep nothing of a document the core fails on', async () => {
+      const preview = await opened()
+      const b = { path: 'posts/b.md', text: PREVIEWED['posts/b.md'] }
+      const before = preview.render(b)
+      const deep = `${'['.repeat(200)}${']'.repeat(200)}`
+      const text = `---\ntitle: ${deep}\n---\n<lem-fn hi()>hi</lem-fn>\n`
+
+      expect(() => preview.render({ path: 'posts/a.md', text })).toThrow()
+      expect(preview.render(b)).toEqual(before)
+      const own = '---\ntitle: E\n---\n<lem-fn hi()>hi</lem-fn>\n\n<lem.hi()>\n'
+      expect(preview.render({ path: 'posts/e.md', text: own }).diagnostics).toEqual([])
+      preview.free()
+    })
+
+    it('should warn of a mark no plugin fills, as the build does', async () => {
+      const preview = await opened()
+      const text = '---\ntitle: A\n---\n<lem.mark("nope")>\n'
+
+      expect(
+        preview.render({ path: 'posts/a.md', text }).diagnostics.map((d) => d.message)
+      ).toEqual([expect.stringContaining('no handler claims `nope`')])
       preview.free()
     })
 

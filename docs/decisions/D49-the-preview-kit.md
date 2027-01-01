@@ -48,7 +48,7 @@ specs.
 whose default export makes the plugin's `transformDocument` and `marks` from JSON the
 build captured after the asset hooks ran. A plugin with either hook and no half is an error
 where the site names `preview`, since a page would otherwise preview as the site never
-publishes it (invariant 10), and so is a half that answers fewer marks than its plugin. The
+publishes it (invariant 10), and so is a half that answers fewer marks, or fewer keys of one, than its plugin. The
 build makes each half in Node to see that, so that a fault in one stops a build, which its
 author is watching, and not a preview.
 `bundler()`'s half writes the page's styles in a `<style>`, since a preview has nowhere to

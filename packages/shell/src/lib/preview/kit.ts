@@ -25,11 +25,11 @@ import {
   encoder,
   threw,
   validatePlugins,
-  type Plugin,
   type PreviewFactory,
   type PreviewHalf,
+  type PreviewHooks,
 } from '../plugins.ts'
-import { HOST, type Program } from '../program.ts'
+import { hostFor, type Program } from '../program.ts'
 import type { AssetFile } from '../providers.ts'
 
 /**
@@ -113,33 +113,36 @@ export async function previewKit(input: KitInput): Promise<Kit> {
   }
   const halves: PreviewHalf[] = []
   const plugins: PreviewSite['plugins'] = []
-  for (const plugin of config.plugins) {
-    const { name, preview } = plugin
-    const hooks = hooksOf(plugin)
-    if (preview === undefined) {
-      if (hooks.length === 0) continue
-      failed(
-        `the \`${name}\` plugin has ${hooks[0]} and no \`preview\`, the half of it a ` +
-          'preview runs in a browser, so a page would preview without it: give it one, or ' +
-          "leave the config's `preview` out"
-      )
-      continue
-    }
+  const made = new Map<string, PreviewHooks>()
+  for (const { name, preview } of config.plugins) {
+    if (preview === undefined) continue
     try {
       const data = published(preview.data?.() ?? null)
-      const half = await loaded(name, preview.module, data)
-      const missing = hooks.filter((hook) => !hooksOf(half).includes(hook))
-      if (missing.length > 0) {
-        failed(
-          `the \`${name}\` plugin has ${missing.join(' and ')}, which its \`preview\` ` +
-            'half does not, so a page would preview without it'
-        )
-      }
+      made.set(name, await loaded(preview.module, data))
       halves.push(preview)
       plugins.push({ name, data })
     } catch (error) {
       failed(`the \`${name}\` plugin's \`preview\` failed: ${threw(error)}`)
     }
+  }
+  if (hasError(diagnostics)) return { files: [], diagnostics }
+  try {
+    validatePlugins([...made].map(([name, half]) => ({ ...half, name })))
+  } catch (error) {
+    failed(
+      `the plugins' \`preview\` halves do not go together: ${(error as Error).message}`
+    )
+    return { files: [], diagnostics }
+  }
+  for (const plugin of config.plugins) {
+    const answered = answers(made.get(plugin.name) ?? {})
+    const missing = answers(plugin).find((answer) => !answered.includes(answer))
+    if (missing === undefined) continue
+    failed(
+      `the \`${plugin.name}\` plugin has ${missing}, and no \`preview\` half with one, so a ` +
+        'page would preview without it: give it one that runs in a browser, or leave the ' +
+        "config's `preview` out"
+    )
   }
   if (hasError(diagnostics)) return { files: [], diagnostics }
   let engine: Uint8Array
@@ -154,7 +157,7 @@ export async function previewKit(input: KitInput): Promise<Kit> {
     version: input.version,
     generator: input.generator,
     inputDir: relative(dirname(config.file), config.input).split(sep).join('/'),
-    host: { ...HOST, assets: input.assets },
+    host: hostFor(config.plugins, input.assets),
     templates: [{ ...ambient, path: AMBIENT }, ...templates],
     pages: program.inputs.pages,
     sources: data.sources!,
@@ -179,10 +182,15 @@ export async function previewKit(input: KitInput): Promise<Kit> {
   return { files, diagnostics }
 }
 
-/** The hooks of `plugin` a preview runs, as a message names each. */
-function hooksOf({ transformDocument, marks = [] }: Plugin): string[] {
-  const names = new Set(marks.map(({ name }) => `a handler for \`${name}\` marks`))
-  return [...(transformDocument === undefined ? [] : ['a `transformDocument`']), ...names]
+/** What `hooks` do for a page, as a message names each: a producer key by key. */
+function answers({ transformDocument, marks = [] }: PreviewHooks): string[] {
+  const transform = transformDocument === undefined ? [] : ['a `transformDocument`']
+  const handlers = marks.flatMap(({ name, keys = [], produce, decorate }) => {
+    const roles = [produce && 'producer', decorate && 'decorator'].filter(Boolean)
+    const of = keys.length === 0 ? [''] : keys.map((key) => ` for \`${key}\``)
+    return roles.flatMap((role) => of.map((key) => `a ${role} of \`${name}\` marks${key}`))
+  })
+  return [...transform, ...handlers]
 }
 
 /** `data` as the site file's JSON gives it back, or a throw where that is not the same. */
@@ -195,18 +203,17 @@ function published(data: JsonValue): JsonValue {
 }
 
 /**
- * The half `module` makes of `data` for the plugin named `name`, checked as a plugin is.
- * It is loaded here, though a browser is where it runs, so that what is wrong with it
- * stops the build and not a preview.
+ * The half `module` makes of `data`. It is loaded here, though a browser is where it runs,
+ * so that what is wrong with it stops the build and not a preview.
  */
-async function loaded(name: string, module: URL, data: JsonValue): Promise<Plugin> {
+async function loaded(module: URL, data: JsonValue): Promise<PreviewHooks> {
   const { default: factory } = (await import(/* @vite-ignore */ module.href)) as {
     default?: PreviewFactory
   }
   if (typeof factory !== 'function') {
     throw new TypeError('its `module` has no function as its default export')
   }
-  return validatePlugins([{ ...factory(data), name }])[0]
+  return factory(data)
 }
 
 /**

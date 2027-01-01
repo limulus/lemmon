@@ -631,13 +631,13 @@ added where there is none. Nothing is kept of it: the next render starts from th
 `html` is there unless an error stopped it, and `url` wherever the document loaded.
 `diagnostics` are the core's `Diagnostic`s, whose positions count lines and UTF-16 units from
 0, in the text as the plugins' transforms left it. It throws only for a path that does not
-end `.md`, and where the core trapped, after which the page that imported the engine must be
-reloaded. `free()` releases the site.
+end `.md`, and where the core fails; a trap leaves the core unable to run again, so then
+reload the page that imported the engine. `free()` releases the site.
 
 Three things differ from the build: links are not checked, nor is whether another file is
 written where the page is; and `build.bodies` is empty, so a layout that reads another
-page's body reports an error. The page's own links, images, fonts
-and scripts are the site's, so it is shown under its own url on the site's origin.
+page's body reports an error. The page's own links, images, fonts and scripts are the
+site's, so it is shown under its own url on the site's origin.
 
 `LivePage` keeps a page open while its document is edited. It runs in the page, apart from
 where the site is open:
@@ -650,11 +650,12 @@ live.update(next) // each later render
 
 `update` compares the two renders with each other, and changes in the page only what they
 differ in, so whatever a script made of the rest stands. A custom element, script or
-video that differs is replaced whole, and so starts again; anything else is
-changed in place. What is at the top of the window stays there, though what is above it
-grew. What a script it adds writes with `document.write` goes after that script, as in a
-page being loaded. Call it once the page has loaded, and where it throws, load the page
-again.
+video that differs is replaced whole, and so starts again; anything else is changed in
+place. What is at the top of the window stays there, though what is above it grew. What a script it adds writes with `document.write` goes after that script, as in a
+page being loaded, and the scripts it adds from files run in the order written, though an
+inline one runs before a file above it has come. A `<noscript>` is left empty, and a shadow
+root declared in markup is not made. Call it once the page has loaded, and where it throws, load the
+page again.
 
 ### A plugin's preview half
 
@@ -672,8 +673,8 @@ The module's default export is a `PreviewFactory`: given that data, or `null`, i
 the plugin's `transformDocument` and `marks`, each as in the plugin. It is bundled for a
 browser, so neither it nor what it imports may use a Node API, and it imports
 `@limulus/lemmon-shell` for types alone. The build loads it as well, and makes the half as a
-browser will: one that cannot be loaded, made or bundled, that has no `transformDocument` or
-no handler for a mark where its plugin has one, or whose `data` throws or returns what JSON
+browser will: one that cannot be loaded, made or bundled, that lacks a `transformDocument`, or a producer
+or decorator of a mark and key, that its plugin has, or whose `data` throws or returns what JSON
 does not hold, is an error at the config's start. A plugin whose hooks use no Node API can be its
 own half, with a default export beside its factory. A plugin with an asset hook alone needs
 none, since the kit holds the manifest. A file a half's producer writes is dropped with a
