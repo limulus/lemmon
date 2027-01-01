@@ -82,9 +82,6 @@ output exactly, to retire now that the site is live on Lemmon.
 
 What the app that writes posts for a Lemmon site needs from the renderer.
 
-- `∆YWj` A preview kit for the app
-  - `lem build` publishes the core, a browser engine and the site's inputs, so that the app
-    shows a post's page as it is typed (D49)
 - `∆dl2` Strikethrough in Markdown
   - Turn on comrak's strikethrough so `~~text~~` renders struck: the Lemmon app writes it
     for a strike in pasted text, and it shows as tildes until then (D08 lists the extensions)
