@@ -261,6 +261,26 @@ describe('LivePage', () => {
       '<p>one</p><p>new</p><figure><pre>c</pre></figure><p>two</p>'
     )
     expect($('div').innerHTML).toBe('<p>first</p><figure><pre>d</pre></figure><hr>')
+
+    // And what comes below one goes there, where the next child says so.
+    live.update(
+      code('<p>one</p><p>new</p>', '<p>first</p>')
+        .replace('</pre><p>', '</pre><h2>h</h2><p>')
+        .replace('<hr>', '<hr><i>last</i>')
+    )
+    expect($('main').innerHTML).toBe(
+      '<p>one</p><p>new</p><figure><pre>c</pre></figure><h2>h</h2><p>two</p>'
+    )
+    expect($('div').lastElementChild!.outerHTML).toBe('<i>last</i>')
+  })
+
+  it('should place what follows a new script after what that made of itself', () => {
+    const { $, live } = loaded(page('<p>a</p>'))
+    const embed =
+      '<script>document.currentScript.replaceWith(document.createElement("figure"))</script>'
+
+    live.update(page(`<p>a</p>${embed}<p>after</p>`))
+    expect($('body').innerHTML).toBe('<p>a</p><figure></figure><p>after</p>')
   })
 
   it('should rebuild where a script took one of a name and changed the others', () => {
@@ -408,6 +428,11 @@ describe('LivePage', () => {
 
       live.update(article('four'))
       expect(scrollBy.mock.calls).toEqual([[{ top: 4, behavior: 'instant' }]])
+
+      // One that clips or scrolls it shows none of it there.
+      main.setAttribute('style', 'overflow-y: auto')
+      live.update(article('fourth'))
+      expect(scrollBy).toHaveBeenCalledTimes(1)
     })
 
     it('should follow it where something changes above it and below it at once', () => {

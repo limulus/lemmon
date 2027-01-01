@@ -116,21 +116,27 @@ export class LivePage {
       live.replaceChildren(...after.map((node) => this.#made(node)))
       return
     }
-    // The last of the children so far that is in the page, which the next to come follows.
+    // What comes goes before the next child there was, at the end after them all, or, where a
+    // script took that next one, after the last so far that is still here.
+    let at = 0
     let last: ChildNode | undefined
     after.forEach((to, i) => {
       const from = pairs.get(i)
+      let placed: ChildNode | undefined
       if (from === undefined) {
         const made = this.#made(to)
-        const placed = made.lastChild!
-        live.insertBefore(made, last ? last.nextSibling : (nodes[0] ?? live.firstChild))
-        // A script may have moved it, or taken itself away.
-        if (placed.parentNode === live) last = placed
-        return
+        const next = nodes[at]
+        placed = made.lastChild!
+        if (at === nodes.length) live.append(made)
+        else if (next?.parentNode === live) next.before(made)
+        else if (last === undefined) live.prepend(made)
+        else last.after(made)
+      } else {
+        at = from + 1
+        placed = nodes[from]
+        if (!untouched.has(from)) placed = this.#replace(placed!, before[from], to)
       }
-      const node = nodes[from]
-      if (node === undefined) return
-      last = untouched.has(from) ? node : this.#replace(node, before[from], to)
+      if (placed?.parentNode === live) last = placed
     })
     const kept = new Set(pairs.values())
     nodes.forEach((node, i) => {
@@ -202,12 +208,12 @@ export class LivePage {
   #edge(children: Iterable<Element>): Anchor[] {
     let crossing: Anchor[] = []
     for (const element of children) {
-      const { position, display } = this.#window.getComputedStyle(element)
+      const { position, display, overflowY } = this.#window.getComputedStyle(element)
       if (/absolute|fixed|sticky/.test(position)) continue
-      const box = element.getBoundingClientRect()
+      const { top, bottom: end } = element.getBoundingClientRect()
       // What it holds may run past its own box, where that has a height set, or floats.
-      const { top } = box
-      const bottom = Math.max(box.bottom, top + element.scrollHeight)
+      const runs = overflowY === 'visible' ? element.scrollHeight : 0
+      const bottom = Math.max(end, top + runs)
       const boxless = display === 'contents'
       if (!boxless && bottom <= 0) continue
       if (!boxless && top >= 0) return crossing.length > 0 ? crossing : [{ element, top }]
