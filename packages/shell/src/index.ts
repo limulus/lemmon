@@ -24,6 +24,9 @@ export type {
   DocumentSource,
   Plugin,
   PluginHandler,
+  PreviewFactory,
+  PreviewHalf,
+  PreviewHooks,
   ProducerContext,
 } from './lib/plugins.ts'
 export { SiteError } from './lib/program.ts'

@@ -10,7 +10,8 @@ import { join } from 'node:path'
 
 import { contains } from './config.ts'
 import { hasError } from './diagnostics.ts'
-import type { CompiledPage, Program } from './program.ts'
+import { entryOf } from './pages.ts'
+import type { Program } from './program.ts'
 import { readData } from './yaml-values.ts'
 
 /** What a build knows about itself: the value `build` is bound to. */
@@ -122,15 +123,6 @@ export async function envelope(
 export function withBodies(data: DataInput, bodies: Record<string, string>): DataInput {
   const build = data.ambient?.build as Record<string, JsonValue>
   return { ...data, ambient: { ...data.ambient, build: { ...build, bodies } } }
-}
-
-/**
- * A compiled page's entry in the envelope: its front matter as loaded, with its `for:`
- * key beside it where it has one (D43) — a glob's member too, which the core refuses at
- * the key, since no glob can hold a generator.
- */
-function entryOf({ page }: CompiledPage): LoadedValue {
-  return page.for === undefined ? page.loaded : { ...page.loaded, for: page.for }
 }
 
 /** What a binding loads, as its `from` source is written. */

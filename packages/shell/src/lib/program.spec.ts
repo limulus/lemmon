@@ -3,15 +3,9 @@ import { readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
+import { FILE_START } from './diagnostics.ts'
 import type { Plugin } from './plugins.ts'
-import {
-  AMBIENT_FILE,
-  compileSite,
-  FILE_START,
-  HOST,
-  SiteError,
-  type Compiled,
-} from './program.ts'
+import { AMBIENT_FILE, compileSite, HOST, SiteError, type Compiled } from './program.ts'
 import { discover } from './site.ts'
 import { copy, inline, shell, tsHighlighter } from '../mocks/plugins.ts'
 import {

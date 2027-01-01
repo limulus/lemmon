@@ -1,9 +1,9 @@
 import type { OutputFile } from 'esbuild'
-import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, extname, join, posix, relative, resolve, sep } from 'node:path'
 import picomatch from 'picomatch'
 
+import { contentHash } from './content-hash.ts'
 import { encoder, takesOnly, type Plugin } from './plugins.ts'
 import { files } from './walk.ts'
 
@@ -320,21 +320,6 @@ const PLACEHOLDER = /(["'])([^"']+)\.X{8}\.js\1/g
 
 /** The placeholder, where a bundle's hash goes until it is named. */
 const UNNAMED = 'XXXXXXXX'
-
-/** RFC 4648's base32 alphabet, each character's index its value. */
-const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-
-/**
- * What names a bundle, as limulus.net's Eleventy build names one: the first eight
- * characters of the base32 of the SHA-256 of `texts` as UTF-8, one after another — the
- * digest's first 40 bits, five to a character.
- */
-function contentHash(...texts: string[]): string {
-  const sha256 = createHash('sha256')
-  for (const text of texts) sha256.update(text, 'utf8')
-  const digits = sha256.digest().readUIntBE(0, 5).toString(32).padStart(8, '0')
-  return [...digits].map((digit) => BASE32[parseInt(digit, 32)]).join('')
-}
 
 /**
  * `text`, the bundle at the logical path `path`, with every placeholder in it resolved to

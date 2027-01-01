@@ -5,51 +5,19 @@ import { dirname, join } from 'node:path'
 import type { Generated } from './plugins.ts'
 
 /**
- * The file a page at `url` is written to, relative to the output directory and with
- * `/` separators — a url ending in `/` is a directory, written as its `index.html`
- * (`/feed/the-rebound/` → `feed/the-rebound/index.html`, `/` → `index.html`), and any
- * other names its file (`/feed.xml` → `feed.xml`) — or `undefined` where the url names
- * no file inside the output: not a path from `/`, a query or a fragment, a `.` or `..`
- * or empty segment, or a segment whose percent-decoding holds a separator.
- *
- * Each segment is percent-decoded, since a `url` value is encoded — a space as `%20`,
- * non-ASCII as its UTF-8 bytes — and a file is named by what the encoding stands for,
- * as a server maps a request back to one.
- */
-export function outputFile(url: string): string | undefined {
-  if (!url.startsWith('/') || /[?#]/.test(url)) return undefined
-  const segments = url.slice(1).split('/')
-  if (url.endsWith('/')) segments[segments.length - 1] = 'index.html'
-  const decoded: string[] = []
-  for (const segment of segments) {
-    let name: string
-    try {
-      name = decodeURIComponent(segment)
-    } catch {
-      return undefined
-    }
-    if (name === '' || name === '.' || name === '..' || /[/\\]/.test(name)) {
-      return undefined
-    }
-    decoded.push(name)
-  }
-  return decoded.join('/')
-}
-
-/**
  * What writes an output file: a page, a passthrough file copied as it is, a plugin's
- * asset hook, or a plugin's producer, for a page.
+ * asset hook, a plugin's producer, for a page, or the preview kit.
  */
 export interface Writer {
   /**
    * The page's path, or the passthrough file's, relative to the input directory — or the
    * file the producer's mark stands in, or the config file, absolute, which lists the
-   * plugin whose asset hook built the file.
+   * plugin whose asset hook built the file, or names the preview kit's directory.
    */
   path: string
   /**
    * Where the page's url stands, or the producer's mark; none for a passthrough file or
-   * an asset hook's, which are placed at the file's start.
+   * an asset hook's or the kit's, which are placed at the file's start.
    */
   span?: Span
   /** Which of its generator's pages the page is, where a generator made it (D43). */
@@ -178,8 +146,8 @@ export class WriteError extends Error {
 
 /**
  * Writes each page to its file under `output`, then each file a plugin `built` — an
- * asset hook's, then a producer's, as the build lists them — and copies each
- * passthrough file — a path relative to `input` — to the same path under `output`,
+ * asset hook's, then a producer's, as the build lists them, then the preview kit's — and
+ * copies each passthrough file — a path relative to `input` — to the same path under `output`,
  * creating directories as needed. The bytes are written as they are, and nothing
  * already in `output` is removed: a file no page, plugin or passthrough names is left
  * where it is.

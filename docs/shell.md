@@ -60,6 +60,10 @@ URL parser writes as one path (`/café` and `/caf%C3%A9`) are refused as one. No
 omitted. One that names a file the build writes is a warning at the config's start, since
 a link there, a fragment into it among them, then goes unchecked.
 
+`preview` is the url of the directory the build writes the preview kit in, a path from `/`
+to `/`, as `/lemmon/`; its manifest is at `/.well-known/net.limulus.lemmon.json` whatever
+this says. See [The preview kit](#the-preview-kit). None is written when omitted.
+
 ## The shell's plugins
 
 ### `bundler()`
@@ -197,9 +201,11 @@ site that does not list the plugin never loads it.
 
 ## Plugins
 
-A plugin is `{name, transformDocument?, assets?, marks?}`: a name its errors and warnings
-call it by, a document transform and an asset hook that run before anything compiles
-(D44), and the mark handlers that fill each page's marks after it renders (D42). Any other
+A plugin is `{name, transformDocument?, assets?, marks?, preview?}`: a name its errors and
+warnings call it by, a document transform and an asset hook that run before anything
+compiles (D44), the mark handlers that fill each page's marks after it renders (D42), and
+what stands for the transform and the handlers in a preview (D49, [The preview
+kit](#the-preview-kit)). Any other
 field is refused when the config loads, since this shell runs no other hook.
 
 The package exports only what a site's config, its plugins and their specs use, with the
@@ -208,7 +214,8 @@ types those name:
 - for the config, `Config` and `DevConfig`, and the shell's plugins, `bundler()`,
   `highlighter()` and `esbuild()`, with `HighlighterOptions` and `EsbuildOptions`;
 - for a plugin, `Plugin`, `DocumentSource`, `AssetsContext`, `Assets`, `PluginHandler`,
-  `ProducerContext` and `DecoratorContext`, with `Environment` and the core's `Mark`,
+  `ProducerContext` and `DecoratorContext`, and for its preview half `PreviewHalf`,
+  `PreviewFactory` and `PreviewHooks`, with `Environment` and the core's `Mark`,
   `MarkContext`, `Fragment` and `JsonValue`;
 - for a plugin's spec, `build(config, options)`, which builds a site as `lem build`
   does from a `LoadedConfig` written in code, with `BuildOptions`, `BuildResult` and
@@ -473,7 +480,8 @@ promise, and a function where a plugin belongs, a plugin factory not called.
    anything but its content, is a warning at the mark, which keeps the content it had —
    the default for a producer's marks, the content so far for a decorator's — so the page
    is correct either way. What a page collects under a name nothing on it marks is a
-   warning at the block that collected it, since nothing writes it.
+   warning at the block that collected it, since nothing writes it. Where the config names
+   a `preview` directory, the preview kit is made here, once every page has resolved.
 7. **Check** (D47). Once every page has rendered and resolved without an error, every
    link in what the build would write is checked against the files it writes: in each page,
    asset file and produced file whose name ends `.html`, `.css` or `.xml`, read as its
@@ -536,14 +544,14 @@ promise, and a function where a plugin belongs, a plugin factory not called.
    4,100 links in about 65 ms in `lem build` and 45 ms in a `lem dev` rebuild. `lem dev`
    writes nothing while a page links to a page the site does not have, until it does.
 8. **Write.** A url ending in `/` is written as `<output>/<url>/index.html`, any other as
-   the file it names; then each file an asset hook built; then each file a producer
-   wrote, the bundler's stylesheets among them; and each passthrough file is copied to
-   its own path. Nothing in the output is removed. Before the first file is written,
+   the file it names; then each file an asset hook built, and the preview kit's, its
+   manifest last; then each file a producer wrote, the bundler's stylesheets among them;
+   and each passthrough file is copied to its own path. Nothing in the output is removed. Before the first file is written,
    every page has been rendered, every link checked (step 7), and every file checked
    against every other — page, asset, produced, and passthrough: the same file, the same
    but for case or Unicode form (APFS holds those as one), and a file where another needs
    a directory are each an error at the later writer, a page's url or a producer's mark —
-   or the config's start, for an asset hook's file — labelled at the first.
+   or the config's start, for an asset hook's file or the kit's — labelled at the first.
 
 It prints every diagnostic as `path:line:col: severity: message`, then each line its span
 covers, numbered, with `^` beneath what the span covers there — a span over more than five
@@ -559,7 +567,8 @@ lem: 1 error, so nothing was written
 
 The lines are the text the build read, which the span was computed against, not the file
 read again. With no error it prints `wrote N pages, A asset files and P produced files,
-copied M files`, each kind of plugin-built file counted only where a plugin built one.
+copied M files`, each kind of file counted only where there is one, and the preview
+kit's four among the asset files.
 Any error, at any step, stops the build before it writes a file, and `lem` exits 1;
 warnings are printed and the build goes on. A write the file system then refuses — a file
 an earlier build left where a directory is needed, say — is reported as
@@ -580,6 +589,100 @@ page that names no `type:` of its own: without it no glob matches anything.
   incremental rebuild (`∆xBO`): every build compiles and renders everything in one core,
   `lem dev`'s rebuilds among them.
 
+## The preview kit
+
+What an editor needs to show a document of the site as `lem build` would publish it, while
+it is being written and with no Node (D49). A build that the config's `preview` asks for
+one writes a manifest where every site has it, and the files it names in the directory
+`preview` gives, `/lemmon/` here:
+
+- `/.well-known/net.limulus.lemmon.json`, the manifest: `{format, generator, engine, core,
+  site}`. `format` is 1, and changes only where something that opens the kit would have to,
+  so a reader ignores a field it does not know; the last three are the urls of the other
+  files, paths from `/`. `core` and `site` are for this kit's own `open` and nothing else:
+  what they hold can change with any release, `format` as it was. It is found from the site's
+  address alone, and its name never changes, so a host serves it uncached or for a short
+  while. Check that a deploy uploads a directory whose name starts with a dot: GitHub's
+  `actions/upload-artifact` leaves one out unless `include-hidden-files` is set.
+- `engine.<hash>.js`: one ES module, which exports `open` and `LivePage`, below.
+- `core.<hash>.wasm`: the core that built the site.
+- `site.<hash>.json`: every template, every document, every data file a binding loads and
+  the asset manifest. **It is everything the site loads, printed on a page or not**, so a
+  site whose sources are not public names no `preview`. A site with
+  an `env("…")` binding is refused a kit, an error at the binding, since the variable may
+  be a secret.
+
+Each hash is of the file's content, eight base32 characters as `esbuild()` names a bundle,
+and the same site makes the same kit wherever it is built.
+
+```js
+const kit = await (await fetch('/.well-known/net.limulus.lemmon.json')).json()
+const { open } = await import(kit.engine)
+const core = await (await fetch(kit.core)).arrayBuffer()
+const site = await (await fetch(kit.site)).json()
+
+const preview = await open({ core, site }) // and `now`, a `Date`, for `build.time`
+const { url, html, diagnostics } = preview.render({ path: 'feed/a-post/index.md', text })
+```
+
+`render` takes a document's path from the input directory and its text, front matter and
+all, and answers as a build would with that document in place of the one at its path, or
+added where there is none. Nothing is kept of it: the next render starts from the built site.
+`html` is there unless an error stopped it, and `url` wherever the document loaded.
+`diagnostics` are the core's `Diagnostic`s, whose positions count lines and UTF-16 units from
+0, in the text as the plugins' transforms left it. It throws only for a path that does not
+end `.md`, and where the core fails; a trap leaves the core unable to run again, so then
+reload the page that imported the engine. `free()` releases the site.
+
+Three things differ from the build: links are not checked, nor is whether another file is
+written where the page is; and `build.bodies` is empty, so a layout that reads another
+page's body reports an error. The page's own links, images, fonts and scripts are the
+site's, so it is shown under its own url on the site's origin.
+
+`LivePage` keeps a page open while its document is edited. It runs in the page, apart from
+where the site is open:
+
+```js
+const { LivePage } = await import(kit.engine)
+const live = new LivePage(document, html) // the render the page was loaded from
+live.update(next) // each later render
+```
+
+`update` compares the two renders with each other, and changes in the page only what they
+differ in, so whatever a script made of the rest stands. A custom element, script or
+video that differs is replaced whole, and so starts again; anything else is changed in
+place. What is at the top of the window stays there, though what is above it grew,
+unless the text is inside an element placed absolutely, or stands beside a column that
+reaches as far down. What a script it adds writes with `document.write` goes after that
+script, as in a page being loaded, and the scripts it adds from files run in the order
+written, though an inline one runs before a file above it has come. A `<noscript>` is left
+empty, and a shadow root declared in markup is not made. Call it once the page has
+loaded, and where it throws, load the page again.
+
+### A plugin's preview half
+
+A plugin with a `transformDocument` or `marks` says what stands for them in a preview, and
+one that does not is an error where the config names `preview`:
+
+```ts
+preview: {
+  module: new URL('sprite-preview.ts', import.meta.url),
+  data: () => sprites, // JSON, asked for once every asset hook has run
+}
+```
+
+The module's default export is a `PreviewFactory`: given that data, or `null`, it returns
+the plugin's `transformDocument` and `marks`, each as in the plugin. It is bundled for a
+browser, so neither it nor what it imports may use a Node API, and it imports
+`@limulus/lemmon-shell` for types alone. The build loads it as well, and makes the half as a
+browser will: one that cannot be loaded, made or bundled, that lacks a `transformDocument`, or a producer
+or decorator of a mark and key, that its plugin has, or whose `data` throws or returns what JSON
+does not hold, is an error at the config's start. A plugin whose hooks use no Node API can be its
+own half, with a default export beside its factory. A plugin with an asset hook alone needs
+none, since the kit holds the manifest. A file a half's producer writes is dropped with a
+warning, since a preview has nowhere to serve it: `bundler()`'s half writes a page's styles
+in the page.
+
 ## `lem check [--config <path>]`
 
 `lem build`'s steps 1–7 and the checks step 8 makes before its first write: every
@@ -589,8 +692,7 @@ checked, so it reports every diagnostic a build would — render errors, collisi
 broken links among them — in the same form, and never creates or touches the output
 directory. A write the file system would refuse is therefore found only by `lem build`.
 It ends with `lem: N errors` and exit 1, or `checked N pages, A asset files and P
-produced files` and exit 0, each kind of plugin-built file again counted only where a
-plugin built one.
+produced files` and exit 0, each kind of file again counted only where there is one.
 
 ## `lem dev [--config <path>] [--port <n>]`
 
@@ -644,7 +746,8 @@ one in use say, is exit 1.
 Neither `lem dev` nor `lem build` removes anything from the output, so the file of a page
 deleted or moved stays there, and `lem dev` goes on serving it, until the output is
 cleaned. So do the bundles `esbuild()` wrote before: each edit to a script ships it under a
-new hashed name, and the old ones stay beside it.
+new hashed name, and the old ones stay beside it, as each edit to a post does the preview
+kit's `site.<hash>.json`.
 
 The server listens at the literal `127.0.0.1`, since a `localhost` listen binds `::1`
 alone on macOS, where another server at `127.0.0.1` on the same port would go unreported,

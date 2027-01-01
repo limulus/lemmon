@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 
 import type { WasmBoundary } from './boundary.ts'
-import { Core } from './core.ts'
+import type { Core } from './core.ts'
+import { instantiate } from './instantiate.ts'
 
 // The staged artifact set's names — the wasm-bindgen `--out-name` convention that
 // `scripts/stage-wasm.ts` produces. Spelled here rather than imported from
@@ -58,21 +59,14 @@ export function packageVersion(from: URL = new URL(import.meta.url)): string {
 }
 
 /**
- * Instantiates the glue over the given bytes (or compiled module) and returns a fresh
- * {@link Core}. Instantiation is per glue module and idempotent, so every call after
- * the first reuses the instance and just constructs another resident core.
+ * {@link instantiate} naming the core by this package's own version, which it reads from
+ * the package's manifest.
  */
 export function createCore(
   glue: WasmBoundary,
   wasm: BufferSource | WebAssembly.Module
 ): Core {
-  glue.initSync({ module: wasm })
-  // Asked before a core is constructed, as the cheapest call there is: in an instance an
-  // earlier call trapped, it is the first to trap again, and a core constructed before it
-  // would be left for the glue's finalizer to free in that instance, a throw no caller
-  // could catch. What it answers is the crates' version, which no release changes.
-  glue.version()
-  return new Core(new glue.Core(), packageVersion())
+  return instantiate(glue, wasm, packageVersion())
 }
 
 /**

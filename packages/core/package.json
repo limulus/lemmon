@@ -11,6 +11,11 @@
   "types": "dist/types/index.d.ts",
   "exports": {
     ".": {
+      "browser": {
+        "source": "./src/browser.ts",
+        "types": "./dist/types/browser.d.ts",
+        "default": "./dist/esm/browser.js"
+      },
       "source": "./src/index.ts",
       "types": "./dist/types/index.d.ts",
       "import": "./dist/esm/index.js"

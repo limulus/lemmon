@@ -256,12 +256,13 @@ not a break:
    decorators in plugin order, over the page as the core returned it; a code block's
    handlers given the payload `compile` reported, kept by id (D42). The handlers are
    the plugins' (§Shell plugin API), the shell's `bundler()` and `highlighter()` among
-   them where the site lists them.
+   them where the site lists them. Then, where the config names a `preview` directory,
+   the preview kit is made of what steps 3 and 4 were given (D49).
 8. **Check** (shell) — every link in the HTML, CSS and XML the build would write, and
    every url the asset hooks mapped, against the files it writes, fragments included
    (D47).
 9. **Write** (shell) — HTML, the files the asset hooks built — the script bundles
-   `esbuild()` builds — the files producers wrote — the per-page CSS bundles `bundler()`
+   `esbuild()` builds — and the preview kit, the files producers wrote — the per-page CSS bundles `bundler()`
    writes under `/assets/immutable/bundle/` — and passthrough.
 
 What `lem build` (`∆muD`) runs is steps 1–9, step 2 but its data hooks, in one core on one
@@ -290,8 +291,8 @@ so are keys for a name no handler keys by a payload field; a handler that throws
 returns anything but its content, is a warning at its mark, which keeps the content it
 had; and fragments a page collects under a name nothing on it marks are a warning at the
 first of them. A producer writes a file of its own through its context's
-`write(url, content)`; step 9 writes the pages, then the files the asset hooks built,
-then those, then the passthrough files. A url or content of the wrong kind, a url naming
+`write(url, content)`; step 9 writes the pages, then the files the asset hooks built
+and the preview kit's, then those, then the passthrough files. A url or content of the wrong kind, a url naming
 no file, and other bytes where a producer wrote already are each an error at the
 producer's mark; the same bytes two pages' producers write to one file are written once.
 A produced file is checked as a page's is, against every page, passthrough file, asset
@@ -589,6 +590,7 @@ interface Plugin {
   markdown?: MarkdownRenderer // reserved override (D08)
   transformOutput?(file, ctx): OutputFile
   marks?: PluginHandler[] // producers and decorators (D42), below
+  preview?: PreviewHalf // what stands for its transform and marks in a preview (D49)
   emit?(ctx): Promise<OutputFile[]>
   commands?: Command[] // e.g. `lem photos add`
   watch?(ctx): AsyncIterable<Change>
@@ -613,7 +615,7 @@ from the core) is parked as `∆Gg3`: limulus.net's revisions updater lists its 
 a script of its own (`∆shS`).
 
 As built, a site lists its plugins in `lemmon.config.ts` as `plugins`, and a plugin is
-`{name, transformDocument?, assets?, marks?}` (D44, D42). Any other hook is refused at
+`{name, transformDocument?, assets?, marks?, preview?}` (D44, D42, D49). Any other hook is refused at
 config load, since the shell runs none of them:
 
 - `data` and `commands`: not yet built (`∆wOn`).

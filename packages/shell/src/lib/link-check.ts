@@ -9,17 +9,14 @@
 import type { Diagnostic, Label } from '@limulus/lemmon-core'
 import { Buffer } from 'node:buffer'
 
-import { cssLinks, htmlLinks, xmlLinks, type HtmlLinks, type Link } from './link-scan.ts'
+import { cssLinks } from './css-links.ts'
+import { FILE_START } from './diagnostics.ts'
+import { htmlLinks, xmlLinks, type HtmlLinks, type Link } from './link-scan.ts'
 import { stripped } from './links.ts'
+import { outputFile } from './output-file.ts'
+import { LIST } from './pages.ts'
 import { pageName } from './plugins.ts'
-import { FILE_START, LIST } from './program.ts'
-import {
-  outputFile,
-  type Found,
-  type Output,
-  type OutputFiles,
-  type Writer,
-} from './write.ts'
+import type { Found, Output, OutputFiles, Writer } from './write.ts'
 
 /** What the check reads: what the build holds in memory to write, and the config's say. */
 export interface LinkCheck {

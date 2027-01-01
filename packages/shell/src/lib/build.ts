@@ -11,10 +11,11 @@ import { strict as assert } from 'node:assert'
 import { Buffer } from 'node:buffer'
 
 import type { LoadedConfig } from './config.ts'
-import { hasError } from './diagnostics.ts'
+import { FILE_START, hasError, pageSpan } from './diagnostics.ts'
 import { forEntry } from './front-matter.ts'
 import { checkLinks } from './link-check.ts'
 import { envelope, withBodies, type Environment } from './load.ts'
+import { outputFile, unwritable, URL_RULE } from './output-file.ts'
 import {
   pageName,
   resolvePage,
@@ -23,13 +24,13 @@ import {
   type Plugin,
   type ProducedFile,
 } from './plugins.ts'
-import { compileSite, FILE_START, pageSpan, type Program } from './program.ts'
+import { previewKit } from './preview/kit.ts'
+import { compileSite, type Program } from './program.ts'
 import { provided, type AssetFile } from './providers.ts'
 import { rebaseLinks } from './rebase.ts'
 import { discover } from './site.ts'
 import {
   OutputFiles,
-  outputFile,
   write,
   WriteError,
   type Collision,
@@ -57,7 +58,8 @@ export interface CheckResult {
   pages: string[]
   /**
    * Each file a plugin's asset hook built, relative to the output directory, in the
-   * order the plugins and their files are listed. Empty when the build stopped.
+   * order the plugins and their files are listed, and then the preview kit's (D49), its
+   * manifest last, where the config names a `preview`. Empty when the build stopped.
    */
   assets: string[]
   /**
@@ -116,9 +118,10 @@ export interface BuildResult extends CheckResult {
  * build pipeline this shell has (docs/architecture.md §Build pipeline): discover and
  * transform each document with the config's plugins, build their assets, compile, load,
  * plan, render each document's body and load again with the bodies in `build.bodies`
- * (D46), render each page and resolve its marks with the plugins, check every link in
- * what it would write (D47), write the pages, the files their asset hooks and producers
- * built, and copy the passthrough files.
+ * (D46), render each page and resolve its marks with the plugins, make the preview kit
+ * where the config names one (D49), check every link in what it would write (D47), write
+ * the pages, the files their asset hooks and producers built and the kit, and copy the
+ * passthrough files.
  * Any error diagnostic, at any step, stops the build before it writes a file, since
  * every page is rendered, every output file checked against every other, and every link
  * checked before the first is written; warnings are reported and the build goes on. A
@@ -207,7 +210,14 @@ async function renderSite(
     site.entries.filter((entry) => entry.kind === 'document').map((entry) => entry.path)
   )
   const failed = {
-    result: { pages: [], assets: [], produced: [], copied: [], diagnostics, texts },
+    result: {
+      pages: [],
+      assets: [],
+      produced: [],
+      copied: [],
+      diagnostics,
+      texts,
+    },
   }
   if (hasError(diagnostics)) return failed
   const built = await provided(config, { writes, env: options.env })
@@ -256,6 +266,20 @@ async function renderSite(
     for (const page of planned(core)) renderer.render(page)
     if (hasError(diagnostics)) return failed
     const { outputs, produced } = renderer
+    if (config.preview !== undefined) {
+      const kit = await previewKit({
+        directory: config.preview,
+        config,
+        program,
+        data: loaded.data,
+        version: core.version,
+        generator,
+        assets: built.manifest,
+      })
+      diagnostics.push(...kit.diagnostics)
+      assets.push(...claimed(files, kit.files, config.file, diagnostics))
+      if (hasError(diagnostics)) return failed
+    }
     // Last, over every byte the build would write: the links in it (D47).
     diagnostics.push(
       ...checkLinks({
@@ -312,8 +336,8 @@ function released(core: Core, error: unknown): unknown {
 }
 
 /**
- * The files the plugins' asset hooks built, each claimed in `files` for the file its url
- * names, or reported in `diagnostics` at the start of `config`, the config file: a url
+ * The files the plugins' asset hooks built, or the preview kit's, each claimed in `files`
+ * for the file its url names, or reported in `diagnostics` at the start of `config`, the config file: a url
  * that names no file, or a file a passthrough file or another asset file writes, or one
  * that cannot stand beside it on disk.
  */
@@ -325,7 +349,10 @@ function claimed(
 ): Output[] {
   const outputs: Output[] = []
   for (const { url, bytes, plugin } of assets) {
-    const lead = `the \`${plugin}\` plugin's \`assets\` hook returns a file`
+    const lead =
+      plugin === undefined
+        ? 'the preview kit has a file'
+        : `the \`${plugin}\` plugin's \`assets\` hook returns a file`
     const file = outputFile(url)
     if (file === undefined) {
       diagnostics.push({
@@ -339,7 +366,10 @@ function claimed(
       })
       continue
     }
-    const collision = files.claim(file, { path: config, assets: { plugin } })
+    const collision = files.claim(file, {
+      path: config,
+      assets: plugin === undefined ? undefined : { plugin },
+    })
     if (collision !== undefined) {
       diagnostics.push(
         collided(config, FILE_START, file, collision, `${lead} at \`${url}\``)
@@ -413,15 +443,7 @@ class Renderer {
     const file = outputFile(url)
     if (file === undefined) {
       const of = generated === undefined ? '' : ` of ${pageName(path, generated)}`
-      this.#diagnostics.push({
-        path,
-        span: at,
-        severity: 'error',
-        message:
-          `the url ${JSON.stringify(url)}${of} names no file in the output directory: ` +
-          `a page's url ${URL_RULE}`,
-        labels: [],
-      })
+      this.#diagnostics.push(unwritable(path, at, url, of))
       return
     }
     const collision = this.#files.claim(file, { path, span: at, generated })
@@ -559,11 +581,6 @@ class Renderer {
  * not are refused, so a stray byte is a bug; a leading U+FEFF is the body's own.
  */
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-
-/** What a url must be to name a file in the output directory. */
-const URL_RULE =
-  'is a path from `/`, without an empty, `.` or `..` segment, a percent-encoded `/` or ' +
-  '`\\`, a query, or a fragment'
 
 /**
  * How a message names `writer`: a page by its path — a generated one by its item too —

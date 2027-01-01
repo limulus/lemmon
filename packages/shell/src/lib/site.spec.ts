@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { FILE_START } from './diagnostics.ts'
 import type { Plugin } from './plugins.ts'
-import { FILE_START } from './program.ts'
 import { discover } from './site.ts'
 import { appending } from '../mocks/plugins.ts'
 import { configOf } from '../mocks/sites.ts'

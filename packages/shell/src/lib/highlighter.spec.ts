@@ -5,9 +5,9 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { build } from './build.ts'
+import { FILE_START } from './diagnostics.ts'
 import { highlighter } from './highlighter.ts'
 import { claimsOf, validatePlugins, type Plugin } from './plugins.ts'
-import { FILE_START } from './program.ts'
 import { configOf, ENV, PASSTHROUGH, project, SITE, tree } from '../mocks/sites.ts'
 import { at } from '../mocks/spans.ts'
 

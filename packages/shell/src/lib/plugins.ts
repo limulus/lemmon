@@ -10,9 +10,8 @@ import {
   type MarkHandler,
   type RenderResult,
 } from '@limulus/lemmon-core'
-import { strict as assert } from 'node:assert'
-import { isUtf8 } from 'node:buffer'
 
+import { assert } from './assert.ts'
 import type { Environment } from './load.ts'
 
 /**
@@ -63,7 +62,40 @@ export interface Plugin {
    * decorators in the order the plugins, and their handlers, are listed.
    */
   marks?: PluginHandler[]
+  /**
+   * What stands for its {@link transformDocument} and {@link marks} in a preview (D49),
+   * where the preview engine runs them in a browser: read only where the config names a
+   * `preview` directory, and required there of a plugin with either hook. A plugin with
+   * an asset hook alone needs none, since the kit holds the manifest it returned.
+   */
+  preview?: PreviewHalf
 }
+
+/** The half of a plugin the preview engine runs in a browser (D49). */
+export interface PreviewHalf {
+  /**
+   * The module, by its `file:` URL, whose default export is a {@link PreviewFactory}. It
+   * is bundled for a browser, so neither it nor what it imports may use a Node API; it
+   * imports this package for types alone. The build loads it too, to check that it stands
+   * for every hook its plugin has.
+   */
+  module: URL
+  /**
+   * What the module's factory is given, called once per build, after every asset hook has
+   * run, so that it can hand over what one built: JSON, published as it is. `null` where
+   * omitted.
+   */
+  data?: () => JsonValue
+}
+
+/** A plugin's hooks as the preview engine runs them: each as in {@link Plugin}. */
+export type PreviewHooks = Pick<Plugin, 'transformDocument' | 'marks'>
+
+/**
+ * What a {@link PreviewHalf.module} exports by default: called once as a preview opens,
+ * with the data its plugin's {@link PreviewHalf.data} returned in the build.
+ */
+export type PreviewFactory = (data: JsonValue) => PreviewHooks
 
 /** A document as a {@link Plugin.transformDocument} is given it. */
 export interface DocumentSource {
@@ -209,7 +241,10 @@ const PLUGIN_FIELDS: readonly string[] = [
   'transformDocument',
   'assets',
   'marks',
+  'preview',
 ] satisfies (keyof Plugin)[]
+
+const PREVIEW_FIELDS: readonly string[] = ['module', 'data'] satisfies (keyof PreviewHalf)[]
 
 const HANDLER_FIELDS: readonly string[] = [
   'name',
@@ -327,6 +362,30 @@ function hooksOf(plugin: Record<string, unknown>, name: string): void {
     throw new TypeError(
       `\`transformDocument\` of the plugin \`${name}\` is async, and a transform returns ` +
         "the document's body as it runs: the build waits for no promise from it"
+    )
+  }
+  if (plugin.preview !== undefined) previewOf(plugin.preview, name)
+}
+
+/** Checks `half`, the `preview` of the plugin named `name`, for its shape. */
+function previewOf(half: unknown, name: string): void {
+  const of = `of the plugin \`${name}\``
+  if (!isObject(half)) throw new TypeError(`\`preview\` ${of} must be an object`)
+  for (const field of Object.keys(half)) {
+    if (!PREVIEW_FIELDS.includes(field)) {
+      throw new TypeError(
+        `\`preview\` ${of} has \`${field}\`, which is none of its fields: ` +
+          fields(PREVIEW_FIELDS)
+      )
+    }
+  }
+  const { module, data } = half
+  if (!(module instanceof URL && module.protocol === 'file:')) {
+    throw new TypeError(`\`preview.module\` ${of} must be a \`file:\` URL`)
+  }
+  if (data !== undefined && (typeof data !== 'function' || isAsync(data))) {
+    throw new TypeError(
+      `\`preview.data\` ${of} must be a function that returns its data as it runs`
     )
   }
 }
@@ -767,6 +826,17 @@ function unproduced(made: unknown, marks: number): string | undefined {
 /** Whether `content` is bytes a page cannot hold, being no UTF-8. */
 const garbled = (content: string | Uint8Array): boolean =>
   typeof content !== 'string' && !isUtf8(content)
+
+const UTF8 = new TextDecoder('utf-8', { fatal: true })
+
+function isUtf8(bytes: Uint8Array): boolean {
+  try {
+    UTF8.decode(bytes)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /** What {@link garbled} content is, said in a failure. */
 const UNREADABLE = 'bytes that are not UTF-8, which a page cannot hold'

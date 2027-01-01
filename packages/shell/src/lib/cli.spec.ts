@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { formatted, run, USAGE } from './cli.ts'
-import { AMBIENT_FILE, FILE_START as START } from './program.ts'
+import { FILE_START as START } from './diagnostics.ts'
+import { AMBIENT_FILE } from './program.ts'
 import { BARE_LEM, ENV, PASSTHROUGH, project, SITE, SITE_LEM } from '../mocks/sites.ts'
 import { at } from '../mocks/spans.ts'
 import { tempDir } from '../mocks/temp-dir.ts'
@@ -218,6 +219,13 @@ describe('run()', () => {
         )
         expect((await lem(['check'], both)).stdout).toBe(
           'checked 1 page, 1 asset file and 1 produced file\n'
+        )
+      })
+
+      it('should count the files of the preview kit among the plugins’', async () => {
+        const kept = config(BUILDS).replace('plugins:', "preview: '/kit/', plugins:")
+        expect((await lem(['check'], site(kept))).stdout).toBe(
+          'checked 1 page and 5 asset files\n'
         )
       })
 
